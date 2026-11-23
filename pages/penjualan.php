@@ -1,82 +1,48 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Kasir / Penjualan (POS)
- */
-
 auth_require_page('penjualan');
 
 $canManage = auth_can_manage('penjualan');
 $strukId   = (int)($_GET['struk'] ?? 0);
 
-// Ambil riwayat penjualan terkini
-$stmtHistori = $pdo->query('
-    SELECT p.idpenjualan, p.created_at, p.subtotal_nilai, p.ppn, p.total_nilai,
-           u.username AS kasir, m.persen AS margin_persen,
-           COUNT(dp.iddetail_penjualan) AS total_item
-    FROM penjualan p
-    LEFT JOIN `user` u ON p.iduser = u.iduser
-    LEFT JOIN margin_penjualan m ON p.idmargin_penjualan = m.idmargin_penjualan
-    LEFT JOIN detail_penjualan dp ON p.idpenjualan = dp.penjualan_idpenjualan
-    GROUP BY p.idpenjualan, p.created_at, p.subtotal_nilai, p.ppn, p.total_nilai, u.username, m.persen
-    ORDER BY p.idpenjualan DESC
-    LIMIT 20
-');
-$riwayatPenjualan = $stmtHistori->fetchAll();
+$riwayatPenjualan = $pdo->query('SELECT * FROM v_riwayat_penjualan ORDER BY id_penjualan DESC LIMIT 20')->fetchAll();
 
-// Ambil data struk jika diminta
 $strukData = null;
 $strukItems = [];
 if ($strukId > 0) {
-    $stmtStruk = $pdo->prepare('
-        SELECT p.idpenjualan, p.created_at, p.subtotal_nilai, p.ppn, p.total_nilai,
-               u.username AS kasir, m.persen AS margin_persen
-        FROM penjualan p
-        LEFT JOIN `user` u ON p.iduser = u.iduser
-        LEFT JOIN margin_penjualan m ON p.idmargin_penjualan = m.idmargin_penjualan
-        WHERE p.idpenjualan = ?
-    ');
+    $stmtStruk = $pdo->prepare('SELECT * FROM v_laporan_penjualan WHERE id_penjualan = ?');
     $stmtStruk->execute([$strukId]);
-    $strukData = $stmtStruk->fetch();
-
-    if ($strukData) {
-        $stmtStrukItems = $pdo->prepare('
-            SELECT dp.jumlah, dp.harga_satuan, dp.subtotal, b.nama AS judul_buku, s.nama_satuan
-            FROM detail_penjualan dp
-            LEFT JOIN barang b ON dp.idbarang = b.idbarang
-            LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-            WHERE dp.penjualan_idpenjualan = ?
-        ');
-        $stmtStrukItems->execute([$strukId]);
-        $strukItems = $stmtStrukItems->fetchAll();
+    $rows = $stmtStruk->fetchAll();
+    if (!empty($rows)) {
+        $first = $rows[0];
+        $strukData = [
+            'idpenjualan'    => (int)$first['id_penjualan'],
+            'created_at'     => $first['tanggal'],
+            'subtotal_nilai' => (int)$first['subtotal_nilai'],
+            'ppn'            => (int)$first['ppn'],
+            'total_nilai'    => (int)$first['total_nilai'],
+            'kasir'          => $first['kasir'],
+            'margin_persen'  => $first['margin_persen'],
+        ];
+        foreach ($rows as $r) {
+            $strukItems[] = [
+                'judul_buku'   => $r['judul_buku'],
+                'nama_satuan'  => $r['nama_satuan'],
+                'jumlah'       => (int)$r['jumlah'],
+                'harga_satuan' => (int)$r['harga_satuan'],
+                'subtotal'     => (int)$r['subtotal'],
+            ];
+        }
     }
 }
 
-// Ambil margin penjualan yang aktif
-$daftarMargin = $pdo->query('SELECT idmargin_penjualan, persen FROM margin_penjualan WHERE status = 1 ORDER BY persen ASC')->fetchAll();
-
-// Ambil katalog buku beserta status stok aktual
-$stmtKatalog = $pdo->query('
-    SELECT b.idbarang, b.nama, b.harga, s.nama_satuan
-    FROM barang b
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-    WHERE b.status = 1
-    ORDER BY b.nama ASC
-');
-$katalogBuku = [];
-foreach ($stmtKatalog->fetchAll() as $row) {
-    $stk = BackendAdapter::hitungStokBuku($pdo, (int)$row['idbarang']);
-    $row['stok']     = $stk['stok'];
-    $row['tercatat'] = $stk['tercatat'];
-    $row['status_stok'] = $stk['status'];
-    $katalogBuku[] = $row;
-}
+$marginAktif = $pdo->query('SELECT idmargin_penjualan, persen FROM margin_penjualan WHERE status = 1 ORDER BY idmargin_penjualan ASC LIMIT 1')->fetch();
+$katalogBuku = $pdo->query('SELECT idbarang, nama, harga_jual AS harga, nama_satuan, stok, tercatat, status_stok FROM v_katalog_kasir ORDER BY nama ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
 
-<!-- ================= Struk Kasir Modal ================= -->
 <?php if ($strukData): ?>
 <div class="modal-backdrop is-open" id="modal-struk-kasir" role="dialog" aria-modal="true">
     <div class="modal-dialog" style="max-width: 420px;">
@@ -85,7 +51,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                 <span class="micro-label">Struk Resmi</span>
                 <h3 class="modal-title">Struk Kasir #TRX-<?= (int)$strukData['idpenjualan'] ?></h3>
             </div>
-            <a href="?page=penjualan" class="btn-ghost" style="padding:4px;" aria-label="Tutup">&times;</a>
+            <a href="?page=penjualan" class="btn-ghost" style="padding:4px;" aria-label="Tutup">×</a>
         </div>
         <div class="modal-body">
             <div class="receipt-wrap" id="printable-receipt">
@@ -94,18 +60,18 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <div style="font-size:0.75rem; color:#64748b;">Toko Buku & Persediaan Mandiri</div>
                     <div style="font-size:0.75rem; margin-top:6px;">
                         No: #TRX-<?= (int)$strukData['idpenjualan'] ?><br>
-                        Waktu: <?= format_tanggal($strukData['created_at']) ?><br>
-                        Kasir: <?= e($strukData['kasir']) ?>
+                        Waktu: <?= !empty($strukData['created_at']) ? date('d M Y, H:i', strtotime((string)$strukData['created_at'])) : '—' ?><br>
+                        Kasir: <?= htmlspecialchars((string)$strukData['kasir'], ENT_QUOTES, 'UTF-8') ?>
                     </div>
                 </div>
 
                 <div style="margin-bottom:12px;">
                     <?php foreach ($strukItems as $si): ?>
                         <div style="margin-bottom:6px;">
-                            <div style="font-weight:600;"><?= e($si['judul_buku']) ?></div>
+                            <div style="font-weight:600;"><?= htmlspecialchars((string)$si['judul_buku'], ENT_QUOTES, 'UTF-8') ?></div>
                             <div class="receipt-row" style="color:#475569; font-size:0.78rem;">
-                                <span><?= (int)$si['jumlah'] ?>x @ <?= rupiah($si['harga_satuan']) ?></span>
-                                <span class="mono"><?= rupiah($si['subtotal']) ?></span>
+                                <span><?= (int)$si['jumlah'] ?>x @ Rp <?= number_format((float)$si['harga_satuan'], 0, ',', '.') ?></span>
+                                <span class="mono">Rp <?= number_format((float)$si['subtotal'], 0, ',', '.') ?></span>
                             </div>
                         </div>
                     <?php endforeach; ?>
@@ -115,22 +81,22 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 
                 <div class="receipt-row">
                     <span>Subtotal:</span>
-                    <span class="mono"><?= rupiah($strukData['subtotal_nilai']) ?></span>
+                    <span class="mono">Rp <?= number_format((float)$strukData['subtotal_nilai'], 0, ',', '.') ?></span>
                 </div>
                 <div class="receipt-row">
                     <span>PPN (11%):</span>
-                    <span class="mono"><?= rupiah($strukData['ppn']) ?></span>
+                    <span class="mono">Rp <?= number_format((float)$strukData['ppn'], 0, ',', '.') ?></span>
                 </div>
                 <div class="receipt-divider"></div>
                 <div class="receipt-row bold" style="font-size:0.95rem; color:#0f172a;">
                     <span>TOTAL:</span>
-                    <span class="mono"><?= rupiah($strukData['total_nilai']) ?></span>
+                    <span class="mono">Rp <?= number_format((float)$strukData['total_nilai'], 0, ',', '.') ?></span>
                 </div>
 
                 <div class="receipt-divider"></div>
                 <div style="text-align:center; font-size:0.75rem; color:#64748b; margin-top:8px;">
                     Terima kasih telah berbelanja di PustakaRapi!<br>
-                    Barang yang sudah dibeli tidak dapat ditukar kecuali melampirkan bukti retur.
+                    Barang yang sudah dibeli tidak dapat ditukar atau dikembalikan.
                 </div>
             </div>
         </div>
@@ -147,17 +113,15 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 <?php endif; ?>
 
-<!-- ================= Terminal POS / Kasir ================= -->
 <?php if ($canManage): ?>
 <div style="display:grid; grid-template-columns: 1fr 380px; gap: 24px; margin-bottom: 32px;" class="pos-layout">
 
-    <!-- Kolom Kiri: Katalog Buku & Keranjang Belanja -->
     <div style="display:flex; flex-direction:column; gap:20px;">
         <div class="card">
             <div class="card-header" style="margin-bottom:14px;">
                 <div class="card-title-group">
                     <h2>Pilih Buku Kasir</h2>
-                    <p class="card-subtitle">Pilih buku dari katalog untuk dimasukkan ke keranjang kasir.</p>
+                    <p class="card-subtitle">Pilih buku dari katalog (sumber: <code>v_katalog_kasir</code>).</p>
                 </div>
             </div>
 
@@ -180,32 +144,29 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     </thead>
                     <tbody id="pos-book-catalog-tbody">
                         <?php foreach ($katalogBuku as $b): ?>
-                            <?php
-                            $isOutOfStock = !$b['tercatat'] || $b['stok'] <= 0;
-                            $stokLabel = $b['tercatat'] ? ($b['stok'] . ' ' . $b['nama_satuan']) : 'Stok belum tercatat';
-                            ?>
-                            <tr class="pos-book-item" data-title="<?= strtolower(e($b['nama'])) ?>">
-                                <td style="font-weight:600;"><?= e($b['nama']) ?></td>
-                                <td class="mono" style="text-align:right; font-weight:600;"><?= rupiah($b['harga']) ?></td>
+                            <?php $isOutOfStock = empty($b['tercatat']) || (int)$b['stok'] <= 0; ?>
+                            <tr class="pos-book-item" data-title="<?= strtolower(htmlspecialchars((string)$b['nama'], ENT_QUOTES, 'UTF-8')) ?>">
+                                <td style="font-weight:600;"><?= htmlspecialchars((string)$b['nama'], ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="mono" style="text-align:right; font-weight:600;">Rp <?= number_format((float)$b['harga'], 0, ',', '.') ?></td>
                                 <td style="text-align:center;">
-                                    <?php if (!$b['tercatat']): ?>
+                                    <?php if (empty($b['tercatat'])): ?>
                                         <span class="badge badge-muted">Stok belum tercatat</span>
-                                    <?php elseif ($b['stok'] <= 0): ?>
+                                    <?php elseif ((int)$b['stok'] <= 0): ?>
                                         <span class="badge badge-danger">Habis (0)</span>
-                                    <?php elseif ($b['stok'] <= 5): ?>
-                                        <span class="badge badge-warning">Sisa <?= $b['stok'] ?></span>
+                                    <?php elseif ((int)$b['stok'] <= 5): ?>
+                                        <span class="badge badge-warning">Sisa <?= (int)$b['stok'] ?></span>
                                     <?php else: ?>
-                                        <span class="badge badge-success">Stok: <?= $b['stok'] ?></span>
+                                        <span class="badge badge-success">Stok: <?= (int)$b['stok'] ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td style="text-align:right;">
                                     <button type="button" class="btn btn-secondary btn-sm btn-pos-add"
                                             <?= $isOutOfStock ? 'disabled' : '' ?>
                                             data-id="<?= (int)$b['idbarang'] ?>"
-                                            data-nama="<?= e($b['nama']) ?>"
+                                            data-nama="<?= htmlspecialchars((string)$b['nama'], ENT_QUOTES, 'UTF-8') ?>"
                                             data-harga="<?= (int)$b['harga'] ?>"
                                             data-stok="<?= (int)$b['stok'] ?>"
-                                            data-tercatat="<?= $b['tercatat'] ? '1' : '0' ?>">
+                                            data-tercatat="<?= !empty($b['tercatat']) ? '1' : '0' ?>">
                                         + Pilih
                                     </button>
                                 </td>
@@ -216,7 +177,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
             </div>
         </div>
 
-        <!-- Tabel Keranjang Kasir -->
         <div class="card">
             <div class="card-header">
                 <div class="card-title-group">
@@ -251,7 +211,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         </div>
     </div>
 
-    <!-- Kolom Kanan: Ringkasan Checkout & Pembayaran -->
     <div>
         <div class="card" style="position:sticky; top:88px;">
             <form method="post" action="?action=penjualan_simpan" id="form-penjualan">
@@ -260,17 +219,19 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 
                 <div class="card-title-group" style="margin-bottom:20px;">
                     <h3>Ringkasan Pembayaran</h3>
-                    <p class="card-subtitle">Kasir: <strong><?= e(auth_username()) ?></strong></p>
+                    <p class="card-subtitle">Kasir: <strong><?= htmlspecialchars(auth_username(), ENT_QUOTES, 'UTF-8') ?></strong></p>
                 </div>
 
                 <div class="form-group">
-                    <label class="form-label" for="pos_margin">Margin Keuntungan Penjualan <span class="req">*</span></label>
-                    <select name="idmargin_penjualan" id="pos_margin" class="form-control" required>
-                        <?php foreach ($daftarMargin as $m): ?>
-                            <option value="<?= (int)$m['idmargin_penjualan'] ?>">
-                                Margin <?= (float)$m['persen'] ?>%
+                    <label class="form-label" for="pos_margin">Margin Keuntungan Aktif</label>
+                    <select id="pos_margin" class="form-control" disabled>
+                        <?php if ($marginAktif): ?>
+                            <option value="<?= (int)$marginAktif['idmargin_penjualan'] ?>">
+                                Margin <?= (float)$marginAktif['persen'] ?>% (Otomatis)
                             </option>
-                        <?php endforeach; ?>
+                        <?php else: ?>
+                            <option value="">Tidak ada margin aktif</option>
+                        <?php endif; ?>
                     </select>
                 </div>
 
@@ -310,7 +271,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const submitBtn = document.getElementById('btn-submit-penjualan');
     const searchInput = document.getElementById('pos-search-input');
 
-    // Filter katalog real-time
     if (searchInput) {
         searchInput.addEventListener('input', () => {
             const kw = searchInput.value.toLowerCase().trim();
@@ -321,7 +281,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Tombol Pilih Buku
     document.querySelectorAll('.btn-pos-add').forEach(btn => {
         btn.addEventListener('click', () => {
             const id = parseInt(btn.dataset.id, 10);
@@ -382,11 +341,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 </td>
                 <td class="mono" style="text-align:right; font-weight:700;">Rp ${sub.toLocaleString('id-ID')}</td>
                 <td style="text-align:center;">
-                    <button type="button" class="btn-ghost" style="color:var(--danger); padding:4px;" title="Hapus">&times;</button>
+                    <button type="button" class="btn-ghost" style="color:var(--danger); padding:4px;" title="Hapus">×</button>
                 </td>
             `;
 
-            // Qty change listener
             const qtyInput = tr.querySelector('.cart-qty-input');
             qtyInput.addEventListener('input', () => {
                 let val = parseInt(qtyInput.value || 0, 10);
@@ -400,7 +358,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 renderCart();
             });
 
-            // Remove button
             tr.querySelector('button').addEventListener('click', () => {
                 cart.delete(id);
                 renderCart();
@@ -408,11 +365,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
             cartTbody.appendChild(tr);
 
-            // Hidden inputs for form submit
             hiddenInputsWrap.innerHTML += `
                 <input type="hidden" name="items[${index}][idbarang]" value="${item.id}">
                 <input type="hidden" name="items[${index}][jumlah]" value="${item.qty}">
-                <input type="hidden" name="items[${index}][harga_satuan]" value="${item.harga}">
             `;
             index++;
         });
@@ -433,12 +388,11 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 <?php endif; ?>
 
-<!-- ================= Riwayat Penjualan ================= -->
 <div class="card">
     <div class="card-header">
         <div class="card-title-group">
             <h2>Riwayat Transaksi Penjualan Terkini</h2>
-            <p class="card-subtitle">Daftar struk transaksi kasir yang tercatat.</p>
+            <p class="card-subtitle">Daftar struk transaksi kasir (sumber: <code>v_riwayat_penjualan</code>).</p>
         </div>
         <a href="?page=laporan-penjualan" class="btn btn-secondary btn-sm">Lihat Laporan Penjualan Lengkap</a>
     </div>
@@ -471,18 +425,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 <?php else: ?>
                     <?php foreach ($riwayatPenjualan as $rp): ?>
                         <tr>
-                            <td class="mono" style="font-weight:700; color:var(--text-subtle);">#TRX-<?= (int)$rp['idpenjualan'] ?></td>
-                            <td style="font-size:0.86rem;"><?= format_tanggal($rp['created_at']) ?></td>
-                            <td style="font-weight:600;"><?= e($rp['kasir']) ?></td>
-                            <td><span class="badge badge-accent"><?= (float)$rp['margin_persen'] ?>%</span></td>
+                            <td class="mono" style="font-weight:700; color:var(--text-subtle);">#TRX-<?= (int)$rp['id_penjualan'] ?></td>
+                            <td style="font-size:0.86rem;"><?= !empty($rp['created_at']) ? date('d M Y, H:i', strtotime((string)$rp['created_at'])) : '—' ?></td>
+                            <td style="font-weight:600;"><?= htmlspecialchars((string)($rp['kasir'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><span class="badge badge-accent"><?= (float)($rp['margin_persen'] ?? 0) ?>%</span></td>
                             <td class="mono" style="text-align:center;"><?= (int)$rp['total_item'] ?> Item</td>
-                            <td class="mono" style="text-align:right;"><?= rupiah($rp['subtotal_nilai']) ?></td>
-                            <td class="mono" style="text-align:right;"><?= rupiah($rp['ppn']) ?></td>
+                            <td class="mono" style="text-align:right;">Rp <?= number_format((float)$rp['subtotal_nilai'], 0, ',', '.') ?></td>
+                            <td class="mono" style="text-align:right;">Rp <?= number_format((float)$rp['ppn'], 0, ',', '.') ?></td>
                             <td class="mono" style="text-align:right; font-weight:700; color:var(--accent-primary);">
-                                <?= rupiah($rp['total_nilai']) ?>
+                                Rp <?= number_format((float)$rp['total_nilai'], 0, ',', '.') ?>
                             </td>
                             <td style="text-align:right;">
-                                <a href="?page=penjualan&struk=<?= (int)$rp['idpenjualan'] ?>" class="btn btn-secondary btn-sm">
+                                <a href="?page=penjualan&struk=<?= (int)$rp['id_penjualan'] ?>" class="btn btn-secondary btn-sm">
                                     Struk
                                 </a>
                             </td>
@@ -495,4 +449,3 @@ document.addEventListener('DOMContentLoaded', () => {
 </div>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

@@ -1,24 +1,51 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Laporan Penjualan
- * Menggunakan BackendAdapter::getLaporanPenjualan() yang terintegrasi dengan View v_laporan_penjualan.
- */
-
 auth_require_page('laporan-penjualan');
 
-$tglMulai   = sanitize_input($_GET['tgl_mulai'] ?? '');
-$tglSelesai = sanitize_input($_GET['tgl_selesai'] ?? '');
+$tglMulai   = trim((string)($_GET['tgl_mulai'] ?? ''));
+$tglSelesai = trim((string)($_GET['tgl_selesai'] ?? ''));
 $idKasir    = !empty($_GET['id_kasir']) ? (int)$_GET['id_kasir'] : null;
 $idBuku     = !empty($_GET['id_buku']) ? (int)$_GET['id_buku'] : null;
 
-// Eksekusi query laporan via Adapter
-$laporanRes   = BackendAdapter::getLaporanPenjualan($pdo, $tglMulai, $tglSelesai, $idKasir, $idBuku);
-$laporanItems = $laporanRes['items'];
-$viewAda      = $laporanRes['view_available'];
+$laporanItems = [];
+$viewAda      = false;
 
-// Hitung metrik ringkasan
+try {
+    $where = [];
+    $params = [];
+
+    if ($tglMulai !== '') {
+        $where[] = 'DATE(tanggal) >= :tglMulai';
+        $params[':tglMulai'] = $tglMulai;
+    }
+    if ($tglSelesai !== '') {
+        $where[] = 'DATE(tanggal) <= :tglSelesai';
+        $params[':tglSelesai'] = $tglSelesai;
+    }
+    if ($idKasir !== null && $idKasir > 0) {
+        $where[] = 'id_user = :idKasir';
+        $params[':idKasir'] = $idKasir;
+    }
+    if ($idBuku !== null && $idBuku > 0) {
+        $where[] = 'id_buku = :idBuku';
+        $params[':idBuku'] = $idBuku;
+    }
+
+    $sql = 'SELECT id_penjualan, id_detail, tanggal, id_user, kasir, id_buku, judul_buku, nama_satuan, jumlah, harga_satuan, subtotal, ppn, total_nilai FROM v_laporan_penjualan';
+    if ($where) {
+        $sql .= ' WHERE ' . implode(' AND ', $where);
+    }
+    $sql .= ' ORDER BY id_penjualan DESC, id_detail ASC';
+
+    $stmtLap = $pdo->prepare($sql);
+    $stmtLap->execute($params);
+    $laporanItems = $stmtLap->fetchAll();
+    $viewAda = true;
+} catch (PDOException $e) {
+    $viewAda = false;
+}
+
 $totalTransaksi = 0;
 $totalUnit      = 0;
 $totalOmzet     = 0;
@@ -36,20 +63,17 @@ foreach ($laporanItems as $row) {
     $totalUnit += (int)($row['jumlah'] ?? 0);
 }
 
-// Data filter
 $daftarKasir = $pdo->query('
-    SELECT DISTINCT u.iduser, u.username 
-    FROM `user` u 
-    INNER JOIN penjualan p ON u.iduser = p.iduser 
-    ORDER BY u.username ASC
+    SELECT DISTINCT id_user AS iduser, kasir AS username 
+    FROM v_laporan_penjualan 
+    ORDER BY kasir ASC
 ')->fetchAll();
 
-$daftarBuku = $pdo->query('SELECT idbarang, nama FROM barang ORDER BY nama ASC')->fetchAll();
+$daftarBuku = $pdo->query('SELECT id_buku AS idbarang, judul_buku AS nama FROM v_daftar_buku ORDER BY judul_buku ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
 
-<!-- Banner Transparansi Integrasi View Database -->
 <div class="alert-banner <?= $viewAda ? 'alert-ok' : 'alert-info' ?>" style="margin-bottom:24px;">
     <div>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
@@ -60,17 +84,16 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         <?php if ($viewAda): ?>
             <strong>View Database Aktif:</strong> Data laporan berhasil dimuat langsung dari MySQL View <code>v_laporan_penjualan</code>.
         <?php else: ?>
-            <strong>Status Kontrak View:</strong> MySQL View <code>v_laporan_penjualan</code> belum dibuat di skema database. Sistem saat ini beroperasi menggunakan <strong>Adapter Fallback Engine</strong> dengan relasi eksplisit antar-tabel transaksi tanpa rekayasa data.
+            <strong>Status Kontrak View:</strong> MySQL View <code>v_laporan_penjualan</code> belum tersedia di database.
         <?php endif; ?>
     </div>
 </div>
 
-<!-- ================= Ringkasan Statistik Laporan ================= -->
 <div class="stat-grid">
     <div class="stat-card">
         <div>
             <span class="stat-label">Total Transaksi</span>
-            <div class="stat-val"><?= format_angka($totalTransaksi) ?></div>
+            <div class="stat-val"><?= number_format((float)$totalTransaksi, 0, ',', '.') ?></div>
             <div class="stat-desc">Struk kasir diterbitkan</div>
         </div>
         <div class="stat-icon">
@@ -83,7 +106,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card">
         <div>
             <span class="stat-label">Buku Terjual</span>
-            <div class="stat-val"><?= format_angka($totalUnit) ?></div>
+            <div class="stat-val"><?= number_format((float)$totalUnit, 0, ',', '.') ?></div>
             <div class="stat-desc">Volume eksemplar keluar</div>
         </div>
         <div class="stat-icon">
@@ -96,7 +119,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card accent-stat">
         <div>
             <span class="stat-label">Total Nilai Penjualan</span>
-            <div class="stat-val"><?= rupiah($totalOmzet) ?></div>
+            <div class="stat-val">Rp <?= number_format((float)$totalOmzet, 0, ',', '.') ?></div>
             <div class="stat-desc">Penerimaan bruto dari kasir</div>
         </div>
         <div class="stat-icon">
@@ -109,7 +132,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card">
         <div>
             <span class="stat-label">Kontribusi PPN</span>
-            <div class="stat-val"><?= rupiah($totalPpn) ?></div>
+            <div class="stat-val">Rp <?= number_format((float)$totalPpn, 0, ',', '.') ?></div>
             <div class="stat-desc">Pajak Pertambahan Nilai 11%</div>
         </div>
         <div class="stat-icon">
@@ -120,12 +143,11 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Filter & Tabel Laporan ================= -->
 <div class="card">
     <div class="card-header">
         <div class="card-title-group">
             <h2>Laporan Penjualan Toko</h2>
-            <p class="card-subtitle">Filter berdasarkan rentang tanggal, petugas kasir, atau judul buku tertentu.</p>
+            <p class="card-subtitle">Sumber data: View <code>v_laporan_penjualan</code>. Filter rentang tanggal, kasir, atau buku.</p>
         </div>
     </div>
 
@@ -135,12 +157,12 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
             <div class="form-group" style="margin:0;">
                 <label class="form-label" for="filter_mulai" style="font-size:0.75rem;">Dari Tanggal</label>
-                <input type="date" name="tgl_mulai" id="filter_mulai" class="form-control" value="<?= e($tglMulai) ?>">
+                <input type="date" name="tgl_mulai" id="filter_mulai" class="form-control" value="<?= htmlspecialchars($tglMulai, ENT_QUOTES, 'UTF-8') ?>">
             </div>
 
             <div class="form-group" style="margin:0;">
                 <label class="form-label" for="filter_selesai" style="font-size:0.75rem;">Sampai Tanggal</label>
-                <input type="date" name="tgl_selesai" id="filter_selesai" class="form-control" value="<?= e($tglSelesai) ?>">
+                <input type="date" name="tgl_selesai" id="filter_selesai" class="form-control" value="<?= htmlspecialchars($tglSelesai, ENT_QUOTES, 'UTF-8') ?>">
             </div>
 
             <div class="form-group" style="margin:0; min-width:160px;">
@@ -149,7 +171,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <option value="">-- Semua Kasir --</option>
                     <?php foreach ($daftarKasir as $k): ?>
                         <option value="<?= (int)$k['iduser'] ?>" <?= $idKasir === (int)$k['iduser'] ? 'selected' : '' ?>>
-                            <?= e($k['username']) ?>
+                            <?= htmlspecialchars((string)$k['username'], ENT_QUOTES, 'UTF-8') ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -161,7 +183,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <option value="">-- Semua Buku --</option>
                     <?php foreach ($daftarBuku as $b): ?>
                         <option value="<?= (int)$b['idbarang'] ?>" <?= $idBuku === (int)$b['idbarang'] ? 'selected' : '' ?>>
-                            <?= e($b['nama']) ?>
+                            <?= htmlspecialchars((string)$b['nama'], ENT_QUOTES, 'UTF-8') ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -220,15 +242,15 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         ?>
                         <tr>
                             <td class="mono" style="font-weight:700; color:var(--text-subtle);">#TRX-<?= $trxId ?></td>
-                            <td style="font-size:0.86rem;"><?= format_tanggal($trxTanggal) ?></td>
-                            <td style="font-weight:600;"><?= e($kasirNama) ?></td>
-                            <td style="font-weight:500; color:var(--text-main);"><?= e($judulBuku) ?></td>
+                            <td style="font-size:0.86rem;"><?= $trxTanggal !== '' ? date('d M Y, H:i', strtotime($trxTanggal)) : '—' ?></td>
+                            <td style="font-weight:600;"><?= htmlspecialchars($kasirNama, ENT_QUOTES, 'UTF-8') ?></td>
+                            <td style="font-weight:500; color:var(--text-main);"><?= htmlspecialchars($judulBuku, ENT_QUOTES, 'UTF-8') ?></td>
                             <td class="mono" style="text-align:center; font-weight:700;"><?= $qty ?></td>
-                            <td class="mono" style="text-align:right;"><?= rupiah($harga) ?></td>
-                            <td class="mono" style="text-align:right;"><?= rupiah($sub) ?></td>
-                            <td class="mono" style="text-align:right;"><?= rupiah($ppnVal) ?></td>
+                            <td class="mono" style="text-align:right;">Rp <?= number_format((float)$harga, 0, ',', '.') ?></td>
+                            <td class="mono" style="text-align:right;">Rp <?= number_format((float)$sub, 0, ',', '.') ?></td>
+                            <td class="mono" style="text-align:right;">Rp <?= number_format((float)$ppnVal, 0, ',', '.') ?></td>
                             <td class="mono" style="text-align:right; font-weight:700; color:var(--accent-primary);">
-                                <?= rupiah($total) ?>
+                                Rp <?= number_format((float)$total, 0, ',', '.') ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -239,4 +261,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

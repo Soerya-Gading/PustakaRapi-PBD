@@ -1,61 +1,41 @@
--- 3. Dua trigger INSERT: hanya trigger ini menulis stok penerimaan/penjualan.
--- Jalur PHP/SP tidak boleh menambahkan mutasi M/K lagi.
--- Transaksi final bersifat append-only; UPDATE/DELETE detail tidak didukung.
+-- Catat stok masuk ke kartu stok saat detail penerimaan ditambah
+DROP TRIGGER IF EXISTS trg_penerimaan_stok_masuk;
 DELIMITER $$
-CREATE TRIGGER trg_penerimaan_stok_masuk
-AFTER INSERT ON detail_penerimaan
-FOR EACH ROW
+CREATE TRIGGER trg_penerimaan_stok_masuk AFTER INSERT ON detail_penerimaan FOR EACH ROW
 BEGIN
-    DECLARE v_barang INT DEFAULT NULL;
-    DECLARE v_saldo BIGINT DEFAULT 0;
-    IF NEW.jumlah_terima IS NULL OR NEW.jumlah_terima<=0
-       OR NEW.harga_satuan_terima IS NULL OR NEW.harga_satuan_terima<0
-       OR NEW.sub_total_terima IS NULL
-       OR NEW.sub_total_terima <> CAST(NEW.jumlah_terima AS DECIMAL(20,0))*NEW.harga_satuan_terima THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Detail penerimaan tidak valid';
-    END IF;
-    IF NEW.idpenerimaan IS NULL OR NEW.idpenerimaan>2147483647 THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='ID penerimaan melampaui kapasitas referensi kartu stok';
-    END IF;
-    -- Baris barang menjadi mutex per buku, termasuk saat ledger masih kosong.
-    SELECT idbarang INTO v_barang FROM barang WHERE idbarang=NEW.barang_idbarang FOR UPDATE;
-    IF v_barang IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Buku tidak ditemukan'; END IF;
-    -- Current locking read: tidak menggunakan snapshot lama transaksi.
-    BEGIN
-        DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_saldo=0;
-        SELECT stock INTO v_saldo FROM kartu_stok WHERE idbarang=NEW.barang_idbarang
-        ORDER BY idkartu_stok DESC LIMIT 1 FOR UPDATE;
-    END;
-    SET v_saldo=COALESCE(v_saldo,0)+NEW.jumlah_terima;
-    IF v_saldo>2147483647 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Saldo stok melampaui INT'; END IF;
-    INSERT INTO kartu_stok(jenis_transaksi,masuk,keluar,stock,created_at,idtransaksi,idbarang)
-    VALUES('M',NEW.jumlah_terima,0,v_saldo,NOW(),NEW.idpenerimaan,NEW.barang_idbarang);
+ DECLARE v_stok INT DEFAULT 0;
+ SELECT COALESCE(stock,0) INTO v_stok FROM kartu_stok WHERE idbarang=NEW.barang_idbarang ORDER BY idkartu_stok DESC LIMIT 1;
+ INSERT INTO kartu_stok(jenis_transaksi,masuk,keluar,stock,created_at,idtransaksi,idbarang) VALUES('M',NEW.jumlah_terima,0,v_stok+NEW.jumlah_terima,NOW(),NEW.idpenerimaan,NEW.barang_idbarang);
 END$$
+DELIMITER ;
 
-CREATE TRIGGER trg_penjualan_stok_keluar
-AFTER INSERT ON detail_penjualan
-FOR EACH ROW
+-- Ubah status penerimaan menjadi selesai saat detail penerimaan masuk
+DROP TRIGGER IF EXISTS trg_penerimaan_update_status;
+DELIMITER $$
+CREATE TRIGGER trg_penerimaan_update_status AFTER INSERT ON detail_penerimaan FOR EACH ROW
 BEGIN
-    DECLARE v_barang INT DEFAULT NULL;
-    DECLARE v_saldo BIGINT DEFAULT 0;
-    IF NEW.penjualan_idpenjualan IS NULL THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Header penjualan wajib diisi';
-    END IF;
-    IF NEW.jumlah IS NULL OR NEW.jumlah<=0 OR NEW.harga_satuan IS NULL OR NEW.harga_satuan<0
-       OR NEW.subtotal IS NULL OR NEW.subtotal<>CAST(NEW.jumlah AS DECIMAL(20,0))*NEW.harga_satuan THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Detail penjualan tidak valid';
-    END IF;
-    SELECT idbarang INTO v_barang FROM barang WHERE idbarang=NEW.idbarang FOR UPDATE;
-    IF v_barang IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Buku tidak ditemukan'; END IF;
-    BEGIN
-        DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_saldo=0;
-        SELECT stock INTO v_saldo FROM kartu_stok WHERE idbarang=NEW.idbarang
-        ORDER BY idkartu_stok DESC LIMIT 1 FOR UPDATE;
-    END;
-    IF COALESCE(v_saldo,0)<NEW.jumlah THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Stok tidak cukup atau belum tercatat';
-    END IF;
-    INSERT INTO kartu_stok(jenis_transaksi,masuk,keluar,stock,created_at,idtransaksi,idbarang)
-    VALUES('K',0,NEW.jumlah,v_saldo-NEW.jumlah,NOW(),NEW.penjualan_idpenjualan,NEW.idbarang);
+ UPDATE penerimaan SET status='S' WHERE idpenerimaan=NEW.idpenerimaan;
+END$$
+DELIMITER ;
+
+-- Catat stok keluar ke kartu stok saat detail penjualan ditambah
+DROP TRIGGER IF EXISTS trg_penjualan_stok_keluar;
+DELIMITER $$
+CREATE TRIGGER trg_penjualan_stok_keluar AFTER INSERT ON detail_penjualan FOR EACH ROW
+BEGIN
+ DECLARE v_stok INT DEFAULT 0;
+ SELECT COALESCE(stock,0) INTO v_stok FROM kartu_stok WHERE idbarang=NEW.idbarang ORDER BY idkartu_stok DESC LIMIT 1;
+ INSERT INTO kartu_stok(jenis_transaksi,masuk,keluar,stock,created_at,idtransaksi,idbarang) VALUES('K',0,NEW.jumlah,v_stok-NEW.jumlah,NOW(),NEW.penjualan_idpenjualan,NEW.idbarang);
+END$$
+DELIMITER ;
+
+-- Hitung ulang subtotal, PPN, dan total nilai pada header penjualan
+DROP TRIGGER IF EXISTS trg_penjualan_update_total;
+DELIMITER $$
+CREATE TRIGGER trg_penjualan_update_total AFTER INSERT ON detail_penjualan FOR EACH ROW
+BEGIN
+ DECLARE v_subtotal BIGINT DEFAULT 0;
+ SELECT COALESCE(SUM(subtotal),0) INTO v_subtotal FROM detail_penjualan WHERE penjualan_idpenjualan=NEW.penjualan_idpenjualan;
+ UPDATE penjualan SET subtotal_nilai=v_subtotal,ppn=fn_hitung_total_transaksi(v_subtotal,11)-v_subtotal,total_nilai=fn_hitung_total_transaksi(v_subtotal,11) WHERE idpenjualan=NEW.penjualan_idpenjualan;
 END$$
 DELIMITER ;

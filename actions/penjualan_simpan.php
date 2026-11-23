@@ -1,67 +1,125 @@
 <?php
 declare(strict_types=1);
 
-/**
- * Action: Simpan Transaksi Penjualan Kasir (POS)
- * Menggunakan BackendAdapter::simpanPenjualan() untuk memvalidasi stok dan menyimpan
- * data secara atomik ke tabel penjualan, detail_penjualan, dan kartu_stok.
- */
-
 if (!auth_can_manage('penjualan')) {
-    flash('gagal', 'Anda tidak memiliki hak akses untuk memproses transaksi kasir.');
-    redirect('?page=penjualan');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Anda tidak memiliki hak akses untuk memproses transaksi kasir.',
+    ];
+    header('Location: ?page=penjualan');
+    exit;
 }
 
 $iduser   = auth_id() ?? 1;
-$idmargin = (int)($_POST['idmargin_penjualan'] ?? 0);
 $itemsRaw = $_POST['items'] ?? [];
 
-if ($idmargin <= 0) {
-    flash('gagal', 'Margin penjualan wajib dipilih.');
-    redirect('?page=penjualan');
-}
-
 if (!is_array($itemsRaw) || empty($itemsRaw)) {
-    flash('gagal', 'Keranjang kasir kosong. Pilih minimal satu buku.');
-    redirect('?page=penjualan');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Keranjang kasir kosong. Pilih minimal satu buku.',
+    ];
+    header('Location: ?page=penjualan');
+    exit;
 }
 
-$items = [];
+$groupedItems = [];
 foreach ($itemsRaw as $row) {
     $idbarang = (int)($row['idbarang'] ?? 0);
     $qty      = (int)($row['jumlah'] ?? 0);
-    $harga    = (int)($row['harga_satuan'] ?? 0);
 
     if ($idbarang <= 0 || $qty <= 0) {
         continue;
     }
 
-    $subtotal = $qty * $harga;
-    $items[] = [
-        'idbarang'     => $idbarang,
-        'jumlah'       => $qty,
-        'harga_satuan' => $harga,
-        'subtotal'     => $subtotal,
-    ];
+    if (!isset($groupedItems[$idbarang])) {
+        $groupedItems[$idbarang] = [
+            'idbarang' => $idbarang,
+            'jumlah'   => 0,
+        ];
+    }
+    $groupedItems[$idbarang]['jumlah'] += $qty;
 }
+
+$items = array_values($groupedItems);
 
 if (empty($items)) {
-    flash('gagal', 'Data keranjang kasir tidak valid.');
-    redirect('?page=penjualan');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Data keranjang kasir tidak valid.',
+    ];
+    header('Location: ?page=penjualan');
+    exit;
 }
 
-// Eksekusi transaksi via BackendAdapter
-$hasil = BackendAdapter::simpanPenjualan($pdo, $iduser, $idmargin, $items);
+$stmtStok = $pdo->prepare('SELECT judul_buku, sisa_stok, tercatat FROM v_ringkasan_stok WHERE id_buku = ?');
+foreach ($items as $it) {
+    $stmtStok->execute([$it['idbarang']]);
+    $rowStok = $stmtStok->fetch();
+    $stmtStok->closeCursor();
 
-if ($hasil['status'] === 'berhasil') {
-    flash('ok', $hasil['pesan']);
-    // Arahkan kembali dengan flag receipt ID agar kasir bisa mencetak struk
-    redirect('?page=penjualan&struk=' . (int)$hasil['idpenjualan']);
-} elseif ($hasil['status'] === 'stok_tidak_cukup') {
-    flash('gagal', 'Transaksi Ditolak: ' . $hasil['pesan']);
-    redirect('?page=penjualan');
-} else {
-    flash('gagal', 'Gagal memproses penjualan: ' . ($hasil['pesan'] ?? 'Terjadi kesalahan internal.'));
-    redirect('?page=penjualan');
+    if (!$rowStok || !(bool)$rowStok['tercatat'] || (int)$rowStok['sisa_stok'] < $it['jumlah']) {
+        $judul = $rowStok['judul_buku'] ?? ('ID #' . $it['idbarang']);
+        $_SESSION['flash_notification'] = [
+            'type'    => 'gagal',
+            'message' => 'Transaksi ditolak: Stok buku "' . $judul . '" tidak mencukupi.',
+        ];
+        header('Location: ?page=penjualan');
+        exit;
+    }
 }
 
+$pdo->beginTransaction();
+try {
+    $pdo->exec('SET @id_penjualan = NULL');
+    $stmtHeader = $pdo->prepare('CALL sp_buat_penjualan(?, @id_penjualan)');
+    $stmtHeader->execute([$iduser]);
+    $stmtHeader->closeCursor();
+
+    $idpenjualan = (int)$pdo->query('SELECT @id_penjualan')->fetchColumn();
+    if ($idpenjualan <= 0) {
+        throw new Exception('Header penjualan gagal dibuat. Pastikan ada margin penjualan yang aktif.');
+    }
+
+    $stmtCek = $pdo->prepare('SELECT COUNT(*) FROM detail_penjualan WHERE penjualan_idpenjualan = ?');
+    $stmtDetail = $pdo->prepare('CALL sp_tambah_detail_penjualan(?, ?, ?)');
+
+    foreach ($items as $it) {
+        $stmtCek->execute([$idpenjualan]);
+        $jumlahSebelum = (int)$stmtCek->fetchColumn();
+        $stmtCek->closeCursor();
+
+        $stmtDetail->execute([
+            $idpenjualan,
+            $it['idbarang'],
+            $it['jumlah'],
+        ]);
+        $stmtDetail->closeCursor();
+
+        $stmtCek->execute([$idpenjualan]);
+        $jumlahSesudah = (int)$stmtCek->fetchColumn();
+        $stmtCek->closeCursor();
+
+        if ($jumlahSesudah <= $jumlahSebelum) {
+            throw new Exception('Stok buku ID #' . $it['idbarang'] . ' tidak cukup atau buku tidak aktif.');
+        }
+    }
+
+    $pdo->commit();
+    $_SESSION['flash_notification'] = [
+        'type'    => 'ok',
+        'message' => 'Penjualan #' . $idpenjualan . ' berhasil disimpan; stok dan total otomatis diperbarui.',
+    ];
+    header('Location: ?page=penjualan&struk=' . $idpenjualan);
+    exit;
+} catch (Throwable $ex) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log('[Penjualan Simpan Error] ' . $ex->getMessage());
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Gagal memproses penjualan: ' . $ex->getMessage(),
+    ];
+    header('Location: ?page=penjualan');
+    exit;
+}   

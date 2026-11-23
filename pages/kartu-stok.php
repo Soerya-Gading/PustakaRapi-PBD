@@ -1,70 +1,69 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Kartu Stok & Buku Mutasi
- * Terintegrasi dengan BackendAdapter::getRingkasanStok() dan tabel kartu_stok.
- */
-
 auth_require_page('kartu-stok');
 
-$idBukuFilter   = !empty($_GET['id_buku']) ? (int)$_GET['id_buku'] : null;
-$jenisFilter    = sanitize_input($_GET['jenis'] ?? '');
-$tglFilter      = sanitize_input($_GET['tanggal'] ?? '');
+$idBukuFilter = !empty($_GET['id_buku']) ? (int)$_GET['id_buku'] : null;
+$jenisFilter  = trim((string)($_GET['jenis'] ?? ''));
+$tglFilter    = trim((string)($_GET['tanggal'] ?? ''));
 
-// Ambil ringkasan stok dari adapter
-$ringkasanRes = BackendAdapter::getRingkasanStok($pdo, $idBukuFilter);
-$daftarStok   = $ringkasanRes['items'];
-$viewAda      = $ringkasanRes['view_available'];
+$daftarStok = [];
+$viewAda    = false;
 
-// Ambil riwayat log kartu stok
+try {
+    $sqlStok = 'SELECT id_buku, judul_buku, nama_satuan, total_masuk, total_keluar, sisa_stok, status_stok, tercatat, riwayat_count FROM v_ringkasan_stok';
+    $paramsStok = [];
+    if ($idBukuFilter !== null && $idBukuFilter > 0) {
+        $sqlStok .= ' WHERE id_buku = :idBuku';
+        $paramsStok[':idBuku'] = $idBukuFilter;
+    }
+    $sqlStok .= ' ORDER BY id_buku ASC';
+
+    $stmtStok = $pdo->prepare($sqlStok);
+    $stmtStok->execute($paramsStok);
+    $daftarStok = $stmtStok->fetchAll();
+    $viewAda = true;
+} catch (PDOException $e) {
+    $viewAda = false;
+}
+
 $whereMutasi = [];
 $paramsMutasi = [];
 
 if ($idBukuFilter !== null && $idBukuFilter > 0) {
-    $whereMutasi[] = 'ks.idbarang = :idBuku';
+    $whereMutasi[] = 'idbarang = :idBuku';
     $paramsMutasi[':idBuku'] = $idBukuFilter;
 }
 if ($jenisFilter !== '') {
-    $whereMutasi[] = 'ks.jenis_transaksi = :jenis';
+    $whereMutasi[] = 'jenis_transaksi = :jenis';
     $paramsMutasi[':jenis'] = $jenisFilter;
 }
 if ($tglFilter !== '') {
-    $whereMutasi[] = 'DATE(ks.created_at) = :tgl';
+    $whereMutasi[] = 'DATE(created_at) = :tgl';
     $paramsMutasi[':tgl'] = $tglFilter;
 }
 
-$sqlMutasi = '
-    SELECT 
-        ks.idkartu_stok, ks.jenis_transaksi, ks.masuk, ks.keluar, ks.stock,
-        ks.created_at, ks.idtransaksi, ks.idbarang,
-        b.nama AS judul_buku, s.nama_satuan
-    FROM kartu_stok ks
-    LEFT JOIN barang b ON ks.idbarang = b.idbarang
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-';
+$sqlMutasi = 'SELECT * FROM v_kartu_stok';
 if ($whereMutasi) {
     $sqlMutasi .= ' WHERE ' . implode(' AND ', $whereMutasi);
 }
-$sqlMutasi .= ' ORDER BY ks.idkartu_stok DESC LIMIT 50';
+$sqlMutasi .= ' ORDER BY idkartu_stok DESC LIMIT 50';
 
 $stmtMutasi = $pdo->prepare($sqlMutasi);
 $stmtMutasi->execute($paramsMutasi);
 $riwayatMutasi = $stmtMutasi->fetchAll();
 
-// Label kamus jenis transaksi pada kartu stok
 const JENIS_MUTASI = [
     'M' => ['Masuk (Penerimaan)', 'badge-success'],
     'K' => ['Keluar (Penjualan)', 'badge-danger'],
     'R' => ['Retur Pengembalian', 'badge-warning'],
 ];
 
-$daftarBuku = $pdo->query('SELECT idbarang, nama FROM barang ORDER BY nama ASC')->fetchAll();
+$daftarBuku = $pdo->query('SELECT id_buku AS idbarang, judul_buku AS nama FROM v_daftar_buku ORDER BY judul_buku ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
 
-<!-- Banner Transparansi Integrasi View Database -->
 <div class="alert-banner <?= $viewAda ? 'alert-ok' : 'alert-info' ?>" style="margin-bottom:24px;">
     <div>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
@@ -73,19 +72,18 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
     <div>
         <?php if ($viewAda): ?>
-            <strong>View Database Aktif:</strong> Data ringkasan stok dimuat dari MySQL View <code>v_ringkasan_stok</code>.
+            <strong>View Database Aktif:</strong> Data ringkasan stok dimuat dari MySQL View <code>v_ringkasan_stok</code>. Saldo akhir dihitung dari objek database.
         <?php else: ?>
-            <strong>Status Kontrak View:</strong> MySQL View <code>v_ringkasan_stok</code> belum dibuat di skema database. Sistem saat ini menghitung saldo mutasi real-time langsung dari tabel ledger <code>kartu_stok</code> secara transparan tanpa angka buatan.
+            <strong>Status Kontrak View:</strong> MySQL View <code>v_ringkasan_stok</code> belum dibuat di skema database.
         <?php endif; ?>
     </div>
 </div>
 
-<!-- ================= Bagian 1: Ringkasan Stok per Buku ================= -->
 <div class="card" style="margin-bottom: 28px;">
     <div class="card-header">
         <div class="card-title-group">
             <h2>Ringkasan Persediaan Buku</h2>
-            <p class="card-subtitle">Status stok terkini dan kalkulasi total barang masuk vs keluar.</p>
+            <p class="card-subtitle">Status stok terkini dan kalkulasi total barang masuk vs keluar (sumber: <code>v_ringkasan_stok</code>).</p>
         </div>
     </div>
 
@@ -116,8 +114,8 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <?php foreach ($daftarStok as $s): ?>
                         <tr>
                             <td class="mono" style="font-weight:600; color:var(--text-subtle);">#<?= (int)$s['id_buku'] ?></td>
-                            <td style="font-weight:600; color:var(--text-main);"><?= e($s['judul_buku']) ?></td>
-                            <td><?= e($s['nama_satuan'] ?? '—') ?></td>
+                            <td style="font-weight:600; color:var(--text-main);"><?= htmlspecialchars((string)$s['judul_buku'], ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><?= htmlspecialchars((string)($s['nama_satuan'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
                             <td class="mono" style="text-align:center; color:var(--success-text); font-weight:600;">
                                 +<?= (int)$s['total_masuk'] ?>
                             </td>
@@ -125,7 +123,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                                 -<?= (int)$s['total_keluar'] ?>
                             </td>
                             <td class="mono" style="text-align:center; font-weight:800; font-size:1.05rem;">
-                                <?php if ($s['tercatat']): ?>
+                                <?php if (!empty($s['tercatat'])): ?>
                                     <?= (int)$s['sisa_stok'] ?>
                                 <?php else: ?>
                                     <span style="font-size:0.82rem; font-weight:500; color:var(--text-subtle);">Stok belum tercatat</span>
@@ -138,7 +136,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                                 elseif ($s['status_stok'] === 'Menipis') $badgeClass = 'badge-warning';
                                 elseif ($s['status_stok'] === 'Habis') $badgeClass = 'badge-danger';
                                 ?>
-                                <span class="badge <?= $badgeClass ?>"><?= e($s['status_stok']) ?></span>
+                                <span class="badge <?= $badgeClass ?>"><?= htmlspecialchars((string)$s['status_stok'], ENT_QUOTES, 'UTF-8') ?></span>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -148,16 +146,14 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Bagian 2: Log Mutasi Kartu Stok ================= -->
 <div class="card">
     <div class="card-header">
         <div class="card-title-group">
             <h2>Log Mutasi Kartu Stok</h2>
-            <p class="card-subtitle">Setiap pergerakan barang (penerimaan, kasir, atau retur) dicatat secara kronologis.</p>
+            <p class="card-subtitle">Setiap pergerakan barang (penerimaan atau kasir) dicatat secara kronologis (sumber: <code>v_kartu_stok</code>).</p>
         </div>
     </div>
 
-    <!-- Toolbar Filter Mutasi -->
     <form method="get" action="" class="filter-toolbar" style="background:var(--bg-surface-subtle); padding:16px; border-radius:var(--radius-md); margin-bottom:20px;">
         <input type="hidden" name="page" value="kartu-stok">
 
@@ -168,7 +164,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <option value="">-- Semua Buku --</option>
                     <?php foreach ($daftarBuku as $b): ?>
                         <option value="<?= (int)$b['idbarang'] ?>" <?= $idBukuFilter === (int)$b['idbarang'] ? 'selected' : '' ?>>
-                            <?= e($b['nama']) ?>
+                            <?= htmlspecialchars((string)$b['nama'], ENT_QUOTES, 'UTF-8') ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -180,13 +176,12 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <option value="">-- Semua Jenis --</option>
                     <option value="M" <?= $jenisFilter === 'M' ? 'selected' : '' ?>>Masuk (Penerimaan)</option>
                     <option value="K" <?= $jenisFilter === 'K' ? 'selected' : '' ?>>Keluar (Penjualan)</option>
-                    <option value="R" <?= $jenisFilter === 'R' ? 'selected' : '' ?>>Retur Pengembalian</option>
                 </select>
             </div>
 
             <div class="form-group" style="margin:0;">
                 <label class="form-label" for="mutasi_tanggal" style="font-size:0.75rem;">Tanggal</label>
-                <input type="date" name="tanggal" id="mutasi_tanggal" class="form-control" value="<?= e($tglFilter) ?>">
+                <input type="date" name="tanggal" id="mutasi_tanggal" class="form-control" value="<?= htmlspecialchars($tglFilter, ENT_QUOTES, 'UTF-8') ?>">
             </div>
 
             <button type="submit" class="btn btn-primary btn-sm" style="min-height:38px;">
@@ -222,7 +217,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         <td colspan="8">
                             <div class="empty-state">
                                 <h3>Belum Ada Log Mutasi Stok</h3>
-                                <p>Semua mutasi barang dari penerimaan, penjualan kasir, atau retur akan tercatat di sini.</p>
+                                <p>Semua mutasi barang dari penerimaan atau penjualan kasir akan tercatat di sini.</p>
                             </div>
                         </td>
                     </tr>
@@ -234,9 +229,9 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         ?>
                         <tr>
                             <td class="mono" style="color:var(--text-subtle);">#<?= (int)$m['idkartu_stok'] ?></td>
-                            <td style="font-size:0.86rem;"><?= format_tanggal($m['created_at']) ?></td>
-                            <td style="font-weight:600;"><?= e($m['judul_buku']) ?></td>
-                            <td><span class="badge <?= $jInfo[1] ?>"><?= e($jInfo[0]) ?></span></td>
+                            <td style="font-size:0.86rem;"><?= !empty($m['created_at']) ? date('d M Y, H:i', strtotime((string)$m['created_at'])) : '—' ?></td>
+                            <td style="font-weight:600;"><?= htmlspecialchars((string)($m['judul_buku'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><span class="badge <?= $jInfo[1] ?>"><?= htmlspecialchars($jInfo[0], ENT_QUOTES, 'UTF-8') ?></span></td>
                             <td class="mono" style="text-align:center; color:var(--success-text); font-weight:700;">
                                 <?= (int)$m['masuk'] > 0 ? ('+' . (int)$m['masuk']) : '—' ?>
                             </td>
@@ -244,7 +239,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                                 <?= (int)$m['keluar'] > 0 ? ('-' . (int)$m['keluar']) : '—' ?>
                             </td>
                             <td class="mono" style="text-align:center; font-weight:800; color:var(--text-main);">
-                                <?= (int)$m['stock'] ?> <?= e($m['nama_satuan']) ?>
+                                <?= (int)$m['stock'] ?> <?= htmlspecialchars((string)($m['nama_satuan'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
                             </td>
                             <td class="mono" style="text-align:right; color:var(--text-subtle);">
                                 Ref #<?= (int)$m['idtransaksi'] ?>
@@ -258,4 +253,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

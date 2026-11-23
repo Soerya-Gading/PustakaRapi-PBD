@@ -1,20 +1,9 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Manajemen Role
- */
-
 auth_require_page('role');
 
-$stmt = $pdo->query('
-    SELECT r.idrole, r.nama_role, COUNT(u.iduser) AS total_user
-    FROM role r
-    LEFT JOIN `user` u ON r.idrole = u.idrole
-    GROUP BY r.idrole, r.nama_role
-    ORDER BY r.idrole ASC
-');
-$daftarRole = $stmt->fetchAll();
+$daftarRole = $pdo->query('SELECT idrole, nama_role, total_user FROM v_role ORDER BY idrole ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
@@ -57,7 +46,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     ?>
                     <tr>
                         <td class="mono" style="font-weight:600; color:var(--text-subtle);">#<?= (int)$r['idrole'] ?></td>
-                        <td style="font-weight:600; color:var(--text-main);"><?= e($r['nama_role']) ?></td>
+                        <td style="font-weight:600; color:var(--text-main);"><?= htmlspecialchars((string)$r['nama_role'], ENT_QUOTES, 'UTF-8') ?></td>
                         <td>
                             <span class="badge <?= $isTerpakai ? 'badge-info' : 'badge-muted' ?>">
                                 <?= (int)$r['total_user'] ?> Akun Terdaftar
@@ -67,11 +56,11 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                             <div class="table-actions">
                                 <button type="button" class="btn btn-secondary btn-sm"
                                         data-open-modal="modal-role"
-                                        data-item='<?= e($editData) ?>'>
+                                        data-item='<?= htmlspecialchars($editData, ENT_QUOTES, 'UTF-8') ?>'>
                                     Ubah
                                 </button>
                                 <?php if (!$isTerpakai): ?>
-                                    <form method="post" action="?action=role_hapus" data-confirm="Hapus role &quot;<?= e($r['nama_role']) ?>&quot;?">
+                                    <form method="post" action="?action=role_hapus" data-confirm='Hapus role "<?= htmlspecialchars((string)$r['nama_role'], ENT_QUOTES, 'UTF-8') ?>"?'>
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="idrole" value="<?= (int)$r['idrole'] ?>">
                                         <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Hapus</button>
@@ -88,7 +77,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modal Form Role ================= -->
 <div class="modal-backdrop" id="modal-role" role="dialog" aria-modal="true" aria-labelledby="modal-role-title">
     <div class="modal-dialog">
         <form method="post" action="?action=role_simpan">
@@ -100,7 +88,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Otorisasi Sistem</span>
                     <h3 class="modal-title" id="modal-role-title">Tambah Role</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -119,4 +107,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

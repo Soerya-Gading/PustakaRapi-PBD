@@ -1,14 +1,13 @@
 <?php
 declare(strict_types=1);
 
-/**
- * Action: Simpan Transaksi Pengadaan Baru
- * Menyimpan header ke tabel `pengadaan` dan multi-item ke `detail_pengadaan` secara atomik.
- */
-
 if (!auth_can_manage('pengadaan')) {
-    flash('gagal', 'Anda tidak memiliki hak akses untuk membuat transaksi pengadaan.');
-    redirect('?page=pengadaan');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Anda tidak memiliki hak akses untuk membuat transaksi pengadaan.',
+    ];
+    header('Location: ?page=pengadaan');
+    exit;
 }
 
 $idvendor = (int)($_POST['idvendor'] ?? 0);
@@ -16,90 +15,107 @@ $iduser   = auth_id() ?? 1;
 $itemsRaw = $_POST['items'] ?? [];
 
 if ($idvendor <= 0) {
-    flash('gagal', 'Vendor pengadaan wajib dipilih.');
-    redirect('?page=pengadaan');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Vendor pengadaan wajib dipilih.',
+    ];
+    header('Location: ?page=pengadaan');
+    exit;
 }
 
 if (!is_array($itemsRaw) || empty($itemsRaw)) {
-    flash('gagal', 'Pilih minimal satu buku dalam daftar pengadaan.');
-    redirect('?page=pengadaan');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Pilih minimal satu buku dalam daftar pengadaan.',
+    ];
+    header('Location: ?page=pengadaan');
+    exit;
 }
 
-// Validasi vendor
-$cekVendor = $pdo->prepare('SELECT 1 FROM vendor WHERE idvendor = ?');
-$cekVendor->execute([$idvendor]);
-if (!$cekVendor->fetchColumn()) {
-    flash('gagal', 'Vendor yang dipilih tidak valid.');
-    redirect('?page=pengadaan');
-}
-
-// Bersihkan dan validasi baris detail
-$validItems = [];
-$subtotalNilai = 0;
-
+$groupedItems = [];
 foreach ($itemsRaw as $row) {
     $idbarang = (int)($row['idbarang'] ?? 0);
     $jumlah   = (int)($row['jumlah'] ?? 0);
-    $harga    = (int)($row['harga_satuan'] ?? 0);
+    $hargaRaw = $row['harga_satuan'] ?? null;
+    $harga    = ($hargaRaw !== null && $hargaRaw !== '' && (int)$hargaRaw > 0) ? (int)$hargaRaw : null;
 
-    if ($idbarang <= 0 || $jumlah <= 0 || $harga < 0) {
+    if ($idbarang <= 0 || $jumlah <= 0) {
         continue;
     }
 
-    $subtotal = $jumlah * $harga;
-    $subtotalNilai += $subtotal;
-
-    $validItems[] = [
-        'idbarang'     => $idbarang,
-        'jumlah'       => $jumlah,
-        'harga_satuan' => $harga,
-        'sub_total'    => $subtotal,
-    ];
+    if (!isset($groupedItems[$idbarang])) {
+        $groupedItems[$idbarang] = [
+            'idbarang'     => $idbarang,
+            'jumlah'       => 0,
+            'harga_satuan' => $harga,
+        ];
+    }
+    $groupedItems[$idbarang]['jumlah'] += $jumlah;
 }
+
+$validItems = array_values($groupedItems);
 
 if (empty($validItems)) {
-    flash('gagal', 'Baris rincian buku tidak valid atau jumlah bernilai 0.');
-    redirect('?page=pengadaan');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Baris rincian buku tidak valid atau jumlah bernilai 0.',
+    ];
+    header('Location: ?page=pengadaan');
+    exit;
 }
-
-// Hitung PPN 11% dan Total
-$totalCalc = BackendAdapter::hitungTotal($pdo, $subtotalNilai, 11.0);
-$ppn = $totalCalc['ppn'];
-$totalNilai = $totalCalc['total'];
 
 $pdo->beginTransaction();
 try {
-    // 1. Insert header pengadaan
-    $stmt = $pdo->prepare('
-        INSERT INTO pengadaan (timestamp, user_iduser, status, vendor_idvendor, subtotal_nilai, ppn, total_nilai)
-        VALUES (NOW(), ?, "P", ?, ?, ?, ?)
-    ');
-    $stmt->execute([$iduser, $idvendor, $subtotalNilai, $ppn, $totalNilai]);
-    $idpengadaan = (int)$pdo->lastInsertId();
+    $pdo->exec('SET @id_pengadaan = NULL');
+    $stmtHeader = $pdo->prepare('CALL sp_buat_pengadaan(?, ?, @id_pengadaan)');
+    $stmtHeader->execute([$idvendor, $iduser]);
+    $stmtHeader->closeCursor();
 
-    // 2. Insert detail pengadaan
-    $stmtDetail = $pdo->prepare('
-        INSERT INTO detail_pengadaan (harga_satuan, jumlah, sub_total, idbarang, idpengadaan)
-        VALUES (?, ?, ?, ?, ?)
-    ');
+    $idpengadaan = (int)$pdo->query('SELECT @id_pengadaan')->fetchColumn();
+    if ($idpengadaan <= 0) {
+        throw new Exception('Header pengadaan gagal dibuat. Pastikan vendor berstatus aktif.');
+    }
+
+    $stmtCek = $pdo->prepare('SELECT COUNT(*) FROM detail_pengadaan WHERE idpengadaan = ?');
+    $stmtDetail = $pdo->prepare('CALL sp_tambah_detail_pengadaan(?, ?, ?, ?)');
 
     foreach ($validItems as $item) {
+        $stmtCek->execute([$idpengadaan]);
+        $jumlahSebelum = (int)$stmtCek->fetchColumn();
+        $stmtCek->closeCursor();
+
         $stmtDetail->execute([
-            $item['harga_satuan'],
-            $item['jumlah'],
-            $item['sub_total'],
-            $item['idbarang'],
             $idpengadaan,
+            $item['idbarang'],
+            $item['jumlah'],
+            $item['harga_satuan'],
         ]);
+        $stmtDetail->closeCursor();
+
+        $stmtCek->execute([$idpengadaan]);
+        $jumlahSesudah = (int)$stmtCek->fetchColumn();
+        $stmtCek->closeCursor();
+
+        if ($jumlahSesudah <= $jumlahSebelum) {
+            throw new Exception('Buku ID #' . $item['idbarang'] . ' gagal ditambahkan. Pastikan buku berstatus aktif.');
+        }
     }
 
     $pdo->commit();
-    flash('ok', 'Transaksi Pengadaan PO #' . $idpengadaan . ' berhasil dibuat dengan status Pending.');
-} catch (Exception $ex) {
-    $pdo->rollBack();
+    $_SESSION['flash_notification'] = [
+        'type'    => 'ok',
+        'message' => 'Transaksi Pengadaan PO #' . $idpengadaan . ' berhasil dibuat dengan status Pending.',
+    ];
+} catch (Throwable $ex) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log('[Pengadaan Simpan Error] ' . $ex->getMessage());
-    flash('gagal', 'Gagal memproses pengadaan: ' . $ex->getMessage());
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Gagal memproses pengadaan: ' . $ex->getMessage(),
+    ];
 }
 
-redirect('?page=pengadaan');
-
+header('Location: ?page=pengadaan');
+exit;

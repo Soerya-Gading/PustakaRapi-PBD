@@ -1,22 +1,23 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Masuk (Login)
- */
-
 if (auth_check()) {
-    redirect('?page=dashboard');
+    header('Location: ?page=dashboard');
+    exit;
 }
 
-$flash = ambil_flash();
+if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
+    session_start();
+}
+$flash = $_SESSION['flash_notification'] ?? null;
+unset($_SESSION['flash_notification']);
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Masuk Sistem · PustakaRapi</title>
+    <title>Masuk Sistem · Pustaka Rapi</title>
     <link rel="stylesheet" href="public/css/app.css">
     <meta name="theme-color" content="#2D123F">
 </head>
@@ -45,7 +46,7 @@ $flash = ambil_flash();
             }
             ?>
             <div class="alert-banner <?= $alertClass ?>" style="margin-bottom:20px;">
-                <div style="flex:1;"><?= e($flash['message']) ?></div>
+                <div style="flex:1;"><?= htmlspecialchars((string)$flash['message'], ENT_QUOTES, 'UTF-8') ?></div>
             </div>
         <?php endif; ?>
 
@@ -118,4 +119,3 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 </body>
 </html>
-

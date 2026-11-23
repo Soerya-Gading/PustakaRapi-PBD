@@ -1,27 +1,17 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Front Controller & Central Router
- * Mengatur routing, proteksi CSRF, sesi pengguna, dan RBAC server-side.
- */
-
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 
-// 1. Inisialisasi Dependensi Inti
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/csrf.php';
-require_once __DIR__ . '/includes/helpers.php';
 require_once __DIR__ . '/includes/auth.php';
-require_once __DIR__ . '/includes/adapter.php';
 
-// 2. Hubungkan ke Database MySQL
 try {
     $pdo = get_db_connection();
 } catch (Exception $ex) {
-    // Tampilkan layar kegagalan database yang ramah pengguna
     http_response_code(503);
     ?>
     <!DOCTYPE html>
@@ -55,14 +45,17 @@ try {
     exit;
 }
 
-// 3. Dispatch Aksi (POST Requests)
-$action = sanitize_input($_GET['action'] ?? ($_POST['action'] ?? ''));
+$action = trim((string)($_GET['action'] ?? ($_POST['action'] ?? '')));
 
 if ($action !== '') {
     if (!csrf_verify()) {
-        flash('gagal', 'Validasi token keamanan (CSRF) kedaluwarsa. Silakan muat ulang formulir.');
+        $_SESSION['flash_notification'] = [
+            'type'    => 'gagal',
+            'message' => 'Validasi token keamanan (CSRF) kedaluwarsa. Silakan muat ulang formulir.',
+        ];
         $referer = $_SERVER['HTTP_REFERER'] ?? '?page=dashboard';
-        redirect($referer);
+        header('Location: ' . $referer);
+        exit;
     }
 
     $actionFile = __DIR__ . '/actions/' . $action . '.php';
@@ -70,19 +63,28 @@ if ($action !== '') {
         require $actionFile;
         exit;
     } else {
-        flash('gagal', 'Aksi yang diminta tidak dikenali oleh sistem.');
-        redirect('?page=dashboard');
+        $_SESSION['flash_notification'] = [
+            'type'    => 'gagal',
+            'message' => 'Aksi yang diminta tidak dikenali oleh sistem.',
+        ];
+        header('Location: ?page=dashboard');
+        exit;
     }
 }
 
-// 4. Dispatch Halaman (GET Requests)
-$page = sanitize_input($_GET['page'] ?? '');
+$page = trim((string)($_GET['page'] ?? ''));
 
-// Tangani route khusus login / logout
 if ($page === 'logout') {
     auth_logout();
-    flash('ok', 'Anda telah berhasil keluar dari akun.');
-    redirect('?page=login');
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    $_SESSION['flash_notification'] = [
+        'type'    => 'ok',
+        'message' => 'Anda telah berhasil keluar dari akun.',
+    ];
+    header('Location: ?page=login');
+    exit;
 }
 
 if ($page === 'login') {
@@ -90,17 +92,15 @@ if ($page === 'login') {
     exit;
 }
 
-// Jika pengguna belum login, arahkan ke halaman login
 if (!auth_check()) {
-    redirect('?page=login');
+    header('Location: ?page=login');
+    exit;
 }
 
-// Jika setelah login tidak ada parameter page, default ke dashboard
 if ($page === '') {
     $page = 'dashboard';
 }
 
-// Whitelist halaman yang diizinkan
 $allowedPages = [
     'dashboard',
     'buku',
@@ -114,7 +114,6 @@ $allowedPages = [
     'penjualan',
     'laporan-penjualan',
     'kartu-stok',
-    'retur',
 ];
 
 if (!in_array($page, $allowedPages, true)) {
@@ -125,6 +124,10 @@ $pageFile = __DIR__ . '/pages/' . $page . '.php';
 if (is_file($pageFile)) {
     require $pageFile;
 } else {
-    flash('gagal', 'Halaman tidak ditemukan.');
-    redirect('?page=dashboard');
+    $_SESSION['flash_notification'] = [
+        'type'    => 'gagal',
+        'message' => 'Halaman tidak ditemukan.',
+    ];
+    header('Location: ?page=dashboard');
+    exit;
 }

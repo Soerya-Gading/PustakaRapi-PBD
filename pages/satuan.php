@@ -1,22 +1,11 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Manajemen Satuan
- */
-
 auth_require_page('satuan');
 
 $canManage = auth_can_manage('satuan');
 
-$stmt = $pdo->query('
-    SELECT s.idsatuan, s.nama_satuan, s.status, COUNT(b.idbarang) AS total_buku
-    FROM satuan s
-    LEFT JOIN barang b ON s.idsatuan = b.idsatuan
-    GROUP BY s.idsatuan, s.nama_satuan, s.status
-    ORDER BY s.idsatuan ASC
-');
-$daftarSatuan = $stmt->fetchAll();
+$daftarSatuan = $pdo->query('SELECT idsatuan, nama_satuan, status, total_buku FROM v_satuan ORDER BY idsatuan ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
@@ -72,26 +61,29 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                             'action_title' => 'Ubah Satuan: ' . $s['nama_satuan'],
                         ], JSON_HEX_APOS | JSON_HEX_QUOT);
                         $isTerpakai = (int)$s['total_buku'] > 0;
+                        $isAktif = strtoupper(trim((string)$s['status'])) === '1' || strtoupper(trim((string)$s['status'])) === 'A';
                         ?>
                         <tr>
                             <td class="mono" style="font-weight:600; color:var(--text-subtle);">#<?= (int)$s['idsatuan'] ?></td>
-                            <td style="font-weight:600; color:var(--text-main);"><?= e($s['nama_satuan']) ?></td>
+                            <td style="font-weight:600; color:var(--text-main);"><?= htmlspecialchars((string)$s['nama_satuan'], ENT_QUOTES, 'UTF-8') ?></td>
                             <td>
                                 <span class="badge <?= $isTerpakai ? 'badge-info' : 'badge-muted' ?>">
                                     <?= (int)$s['total_buku'] ?> Judul Buku
                                 </span>
                             </td>
-                            <td><?= render_badge_status((string)$s['status'], 'aktif_nonaktif') ?></td>
+                            <td>
+                                <span class="badge <?= $isAktif ? 'badge-success' : 'badge-danger' ?>"><?= $isAktif ? 'Aktif' : 'Nonaktif' ?></span>
+                            </td>
                             <?php if ($canManage): ?>
                                 <td>
                                     <div class="table-actions">
                                         <button type="button" class="btn btn-secondary btn-sm"
                                                 data-open-modal="modal-satuan"
-                                                data-item='<?= e($editData) ?>'>
+                                                data-item='<?= htmlspecialchars($editData, ENT_QUOTES, 'UTF-8') ?>'>
                                             Ubah
                                         </button>
                                         <?php if (!$isTerpakai): ?>
-                                            <form method="post" action="?action=satuan_hapus" data-confirm="Hapus satuan &quot;<?= e($s['nama_satuan']) ?>&quot;?">
+                                            <form method="post" action="?action=satuan_hapus" data-confirm='Hapus satuan "<?= htmlspecialchars((string)$s['nama_satuan'], ENT_QUOTES, 'UTF-8') ?>"?'>
                                                 <?= csrf_field() ?>
                                                 <input type="hidden" name="idsatuan" value="<?= (int)$s['idsatuan'] ?>">
                                                 <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Hapus</button>
@@ -110,7 +102,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modal Form Satuan ================= -->
 <?php if ($canManage): ?>
 <div class="modal-backdrop" id="modal-satuan" role="dialog" aria-modal="true" aria-labelledby="modal-satuan-title">
     <div class="modal-dialog">
@@ -123,7 +114,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Referensi Master</span>
                     <h3 class="modal-title" id="modal-satuan-title">Tambah Satuan</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -151,4 +142,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 <?php endif; ?>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

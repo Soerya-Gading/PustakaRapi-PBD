@@ -1,10 +1,6 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Modern Sidebar Navigation
- */
-
 $currentPage = $_GET['page'] ?? 'dashboard';
 
 $menuGroups = [
@@ -26,10 +22,6 @@ $menuGroups = [
         'penerimaan' => [
             'label' => 'Penerimaan',
             'icon'  => '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
-        ],
-        'retur' => [
-            'label' => 'Retur Buku',
-            'icon'  => '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>',
         ],
     ],
     'Katalog & Persediaan' => [
@@ -91,13 +83,13 @@ $menuGroups = [
             if (empty($visibleItems)) continue;
             ?>
             <div class="nav-section">
-                <p class="nav-section-title"><?= e($groupTitle) ?></p>
+                <p class="nav-section-title"><?= htmlspecialchars($groupTitle, ENT_QUOTES, 'UTF-8') ?></p>
                 <ul class="nav-list">
                     <?php foreach ($visibleItems as $key => $meta): ?>
                         <li>
-                            <a href="?page=<?= e($key) ?>" class="nav-link <?= $currentPage === $key ? 'active' : '' ?>">
+                            <a href="?page=<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>" class="nav-link <?= $currentPage === $key ? 'active' : '' ?>">
                                 <?= $meta['icon'] ?>
-                                <span><?= e($meta['label']) ?></span>
+                                <span><?= htmlspecialchars($meta['label'], ENT_QUOTES, 'UTF-8') ?></span>
                             </a>
                         </li>
                     <?php endforeach; ?>
@@ -112,8 +104,8 @@ $menuGroups = [
                 <?= strtoupper(substr(auth_username(), 0, 1)) ?>
             </div>
             <div class="user-info">
-                <div class="user-name"><?= e(auth_username()) ?></div>
-                <span class="user-role-pill"><?= e(auth_role_name()) ?></span>
+                <div class="user-name"><?= htmlspecialchars(auth_username(), ENT_QUOTES, 'UTF-8') ?></div>
+                <span class="user-role-pill"><?= htmlspecialchars(auth_role_name(), ENT_QUOTES, 'UTF-8') ?></span>
             </div>
             <form action="?page=logout" method="post" style="display:inline;">
                 <?= csrf_field() ?>
@@ -128,4 +120,3 @@ $menuGroups = [
         </div>
     </div>
 </aside>
-

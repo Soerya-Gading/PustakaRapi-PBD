@@ -1,22 +1,16 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Manajemen Vendor
- */
-
 auth_require_page('vendor');
 
 $canManage = auth_can_manage('vendor');
+$badanHukumList = [
+    'P' => 'PT',
+    'C' => 'CV',
+    'U' => 'UD',
+];
 
-$stmt = $pdo->query('
-    SELECT v.idvendor, v.nama_vendor, v.badan_hukum, v.status, COUNT(p.idpengadaan) AS total_pengadaan
-    FROM vendor v
-    LEFT JOIN pengadaan p ON v.idvendor = p.vendor_idvendor
-    GROUP BY v.idvendor, v.nama_vendor, v.badan_hukum, v.status
-    ORDER BY v.idvendor ASC
-');
-$daftarVendor = $stmt->fetchAll();
+$daftarVendor = $pdo->query('SELECT idvendor, nama_vendor, badan_hukum, status, total_pengadaan FROM v_vendor ORDER BY idvendor ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
@@ -74,13 +68,14 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                             'action_title' => 'Ubah Vendor: ' . $v['nama_vendor'],
                         ], JSON_HEX_APOS | JSON_HEX_QUOT);
                         $isTerpakai = (int)$v['total_pengadaan'] > 0;
+                        $isAktif = strtoupper(trim((string)$v['status'])) === '1' || strtoupper(trim((string)$v['status'])) === 'A';
                         ?>
                         <tr>
                             <td class="mono" style="font-weight:600; color:var(--text-subtle);">#<?= (int)$v['idvendor'] ?></td>
-                            <td style="font-weight:600; color:var(--text-main);"><?= e($v['nama_vendor']) ?></td>
+                            <td style="font-weight:600; color:var(--text-main);"><?= htmlspecialchars((string)$v['nama_vendor'], ENT_QUOTES, 'UTF-8') ?></td>
                             <td>
                                 <span class="badge badge-muted">
-                                    <?= e(BADAN_HUKUM[$v['badan_hukum']] ?? $v['badan_hukum']) ?>
+                                    <?= htmlspecialchars((string)($badanHukumList[$v['badan_hukum']] ?? $v['badan_hukum']), ENT_QUOTES, 'UTF-8') ?>
                                 </span>
                             </td>
                             <td>
@@ -88,17 +83,19 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                                     <?= (int)$v['total_pengadaan'] ?> Transaksi
                                 </span>
                             </td>
-                            <td><?= render_badge_status((string)$v['status'], 'aktif_nonaktif') ?></td>
+                            <td>
+                                <span class="badge <?= $isAktif ? 'badge-success' : 'badge-danger' ?>"><?= $isAktif ? 'Aktif' : 'Nonaktif' ?></span>
+                            </td>
                             <?php if ($canManage): ?>
                                 <td>
                                     <div class="table-actions">
                                         <button type="button" class="btn btn-secondary btn-sm"
                                                 data-open-modal="modal-vendor"
-                                                data-item='<?= e($editData) ?>'>
+                                                data-item='<?= htmlspecialchars($editData, ENT_QUOTES, 'UTF-8') ?>'>
                                             Ubah
                                         </button>
                                         <?php if (!$isTerpakai): ?>
-                                            <form method="post" action="?action=vendor_hapus" data-confirm="Hapus vendor &quot;<?= e($v['nama_vendor']) ?>&quot;?">
+                                            <form method="post" action="?action=vendor_hapus" data-confirm='Hapus vendor "<?= htmlspecialchars((string)$v['nama_vendor'], ENT_QUOTES, 'UTF-8') ?>"?'>
                                                 <?= csrf_field() ?>
                                                 <input type="hidden" name="idvendor" value="<?= (int)$v['idvendor'] ?>">
                                                 <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Hapus</button>
@@ -117,7 +114,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modal Form Vendor ================= -->
 <?php if ($canManage): ?>
 <div class="modal-backdrop" id="modal-vendor" role="dialog" aria-modal="true" aria-labelledby="modal-vendor-title">
     <div class="modal-dialog">
@@ -130,7 +126,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Referensi Master</span>
                     <h3 class="modal-title" id="modal-vendor-title">Tambah Vendor</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -143,8 +139,8 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <div class="form-group">
                         <label class="form-label" for="vendor_badan">Badan Hukum <span class="req">*</span></label>
                         <select name="badan_hukum" id="vendor_badan" class="form-control" required>
-                            <?php foreach (BADAN_HUKUM as $k => $lbl): ?>
-                                <option value="<?= e($k) ?>"><?= e($lbl) ?></option>
+                            <?php foreach ($badanHukumList as $k => $lbl): ?>
+                                <option value="<?= htmlspecialchars($k, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($lbl, ENT_QUOTES, 'UTF-8') ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -169,4 +165,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 <?php endif; ?>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

@@ -1,38 +1,64 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Data Buku
- * Membaca katalog dari View MySQL `v_daftar_buku`.
- */
-
 auth_require_page('buku');
 
-$q        = sanitize_input($_GET['q'] ?? '');
-$kategori = sanitize_input($_GET['kategori'] ?? '');
-$urut     = sanitize_input($_GET['urut'] ?? 'id');
+$genreList = [
+    'F' => 'Fiksi',
+    'P' => 'Pelajaran',
+    'N' => 'Non-fiksi',
+    'R' => 'Referensi',
+];
 
-// Ambil data katalog via Adapter
-$katalogResult = BackendAdapter::getKatalogBuku($pdo, $q, $kategori, $urut);
-$daftarBuku    = $katalogResult['items'];
+$q        = trim((string)($_GET['q'] ?? ''));
+$kategori = trim((string)($_GET['kategori'] ?? ''));
+$urut     = trim((string)($_GET['urut'] ?? 'id'));
 
-// Hitung metrik ringkasan
-$stmtMetrik = $pdo->query('
-    SELECT 
-        COUNT(*) AS total_judul,
-        COUNT(DISTINCT jenis) AS total_kategori,
-        COALESCE(SUM(harga), 0) AS total_nilai
-    FROM barang
-');
-$metrik = $stmtMetrik->fetch();
+$orderClauses = [
+    'id'    => 'id_buku ASC',
+    'judul' => 'judul_buku ASC',
+    'murah' => 'harga_jual ASC',
+    'mahal' => 'harga_jual DESC',
+];
+$orderBy = $orderClauses[$urut] ?? 'id_buku ASC';
 
-// Hitung buku per kategori untuk filter chip
-$hitungKategori = [];
-foreach ($pdo->query('SELECT jenis, COUNT(*) AS jml FROM barang GROUP BY jenis') as $r) {
-    $hitungKategori[$r['jenis']] = (int)$r['jml'];
+$where = [];
+$params = [];
+
+if ($q !== '') {
+    $where[] = '(judul_buku LIKE :q OR id_buku = :idq)';
+    $params[':q'] = '%' . $q . '%';
+    $params[':idq'] = ctype_digit($q) ? (int)$q : 0;
 }
 
-// Ambil data referensi satuan untuk dropdown form
+if ($kategori !== '' && isset($genreList[$kategori])) {
+    $where[] = 'kode_jenis = :kategori';
+    $params[':kategori'] = $kategori;
+}
+
+$sql = 'SELECT id_buku, judul_buku, kode_jenis, nama_satuan, harga_jual, kode_status FROM v_daftar_buku';
+if ($where) {
+    $sql .= ' WHERE ' . implode(' AND ', $where);
+}
+$sql .= ' ORDER BY ' . $orderBy;
+
+$stmtBuku = $pdo->prepare($sql);
+$stmtBuku->execute($params);
+$daftarBuku = $stmtBuku->fetchAll();
+
+$metrik = $pdo->query('
+    SELECT 
+        COUNT(*) AS total_judul,
+        COUNT(DISTINCT kode_jenis) AS total_kategori,
+        COALESCE(SUM(harga_jual), 0) AS total_nilai
+    FROM v_daftar_buku
+')->fetch();
+
+$hitungKategori = [];
+foreach ($pdo->query('SELECT kode_jenis, COUNT(*) AS jml FROM v_daftar_buku GROUP BY kode_jenis') as $r) {
+    $hitungKategori[$r['kode_jenis']] = (int)$r['jml'];
+}
+
 $daftarSatuan = $pdo->query('SELECT idsatuan, nama_satuan FROM satuan WHERE status = 1 ORDER BY nama_satuan ASC')->fetchAll();
 
 $canManage = auth_can_manage('buku');
@@ -40,12 +66,11 @@ $canManage = auth_can_manage('buku');
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
 
-<!-- ================= Metrik Header ================= -->
 <div class="stat-grid">
     <div class="stat-card">
         <div>
             <span class="stat-label">Total Judul Buku</span>
-            <div class="stat-val"><?= format_angka($metrik['total_judul']) ?></div>
+            <div class="stat-val"><?= number_format((float)($metrik['total_judul'] ?? 0), 0, ',', '.') ?></div>
             <div class="stat-desc">Katalog terdaftar aktif</div>
         </div>
         <div class="stat-icon">
@@ -59,7 +84,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card">
         <div>
             <span class="stat-label">Kategori / Genre</span>
-            <div class="stat-val"><?= format_angka($metrik['total_kategori']) ?></div>
+            <div class="stat-val"><?= number_format((float)($metrik['total_kategori'] ?? 0), 0, ',', '.') ?></div>
             <div class="stat-desc">Variasi bidang pustaka</div>
         </div>
         <div class="stat-icon">
@@ -72,7 +97,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card accent-stat">
         <div>
             <span class="stat-label">Nilai Kumulatif Harga</span>
-            <div class="stat-val"><?= rupiah($metrik['total_nilai']) ?></div>
+            <div class="stat-val">Rp <?= number_format((float)($metrik['total_nilai'] ?? 0), 0, ',', '.') ?></div>
             <div class="stat-desc">Harga banderol katalog</div>
         </div>
         <div class="stat-icon">
@@ -83,7 +108,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Card Konten Utama ================= -->
 <div class="card">
     <div class="card-header">
         <div class="card-title-group">
@@ -102,30 +126,29 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         <?php endif; ?>
     </div>
 
-    <!-- Filter & Pencarian Toolbar -->
     <form method="get" action="" class="filter-toolbar form-search-auto">
         <input type="hidden" name="page" value="buku">
         <?php if ($kategori !== ''): ?>
-            <input type="hidden" name="kategori" value="<?= e($kategori) ?>">
+            <input type="hidden" name="kategori" value="<?= htmlspecialchars($kategori, ENT_QUOTES, 'UTF-8') ?>">
         <?php endif; ?>
 
         <div class="search-box">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
-            <input type="search" name="q" class="form-control" placeholder="Cari judul buku atau ID..." value="<?= e($q) ?>" aria-label="Cari buku">
+            <input type="search" name="q" class="form-control" placeholder="Cari judul buku atau ID..." value="<?= htmlspecialchars($q, ENT_QUOTES, 'UTF-8') ?>" aria-label="Cari buku">
         </div>
 
         <div class="chip-group" role="group" aria-label="Filter Kategori">
-            <a href="?page=buku<?= $q !== '' ? '&q=' . urlencode($q) : '' ?>&urut=<?= e($urut) ?>" 
+            <a href="?page=buku<?= $q !== '' ? '&q=' . urlencode($q) : '' ?>&urut=<?= htmlspecialchars($urut, ENT_QUOTES, 'UTF-8') ?>" 
                class="chip <?= $kategori === '' ? 'active' : '' ?>">
-                Semua <span class="count"><?= (int)$metrik['total_judul'] ?></span>
+                Semua <span class="count"><?= (int)($metrik['total_judul'] ?? 0) ?></span>
             </a>
-            <?php foreach (GENRE as $kode => $labelNama): ?>
+            <?php foreach ($genreList as $kode => $labelNama): ?>
                 <?php $jml = $hitungKategori[$kode] ?? 0; ?>
-                <a href="?page=buku&kategori=<?= $kode ?><?= $q !== '' ? '&q=' . urlencode($q) : '' ?>&urut=<?= e($urut) ?>" 
+                <a href="?page=buku&kategori=<?= htmlspecialchars($kode, ENT_QUOTES, 'UTF-8') ?><?= $q !== '' ? '&q=' . urlencode($q) : '' ?>&urut=<?= htmlspecialchars($urut, ENT_QUOTES, 'UTF-8') ?>" 
                    class="chip <?= $kategori === $kode ? 'active' : '' ?>">
-                    <?= e($labelNama) ?> <span class="count"><?= $jml ?></span>
+                    <?= htmlspecialchars($labelNama, ENT_QUOTES, 'UTF-8') ?> <span class="count"><?= $jml ?></span>
                 </a>
             <?php endforeach; ?>
         </div>
@@ -141,7 +164,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         </div>
     </form>
 
-    <!-- Tabel Data Buku -->
     <div class="table-responsive">
         <table class="data-table">
             <thead>
@@ -186,23 +208,26 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                             'status'       => (int)$b['kode_status'],
                             'action_title' => 'Ubah Buku: ' . $b['judul_buku'],
                         ], JSON_HEX_APOS | JSON_HEX_QUOT);
+                        $kodeGenre = strtoupper(trim((string)$b['kode_jenis']));
+                        $labelGenre = $genreList[$kodeGenre] ?? ('Kategori ' . $kodeGenre);
+                        $isAktif = strtoupper(trim((string)$b['kode_status'])) === '1' || strtoupper(trim((string)$b['kode_status'])) === 'A';
                         ?>
                         <tr>
                             <td class="mono" style="font-weight:600; color:var(--text-subtle);">#<?= (int)$b['id_buku'] ?></td>
-                            <td style="font-weight:600; color:var(--text-main);"><?= e($b['judul_buku']) ?></td>
-                            <td><?= render_badge_status((string)$b['kode_jenis'], 'genre') ?></td>
-                            <td style="color:var(--text-muted);"><?= e($b['nama_satuan'] ?? '—') ?></td>
-                            <td class="mono" style="font-weight:600;"><?= rupiah($b['harga_jual']) ?></td>
-                            <td><?= render_badge_status((string)$b['kode_status'], 'aktif_nonaktif') ?></td>
+                            <td style="font-weight:600; color:var(--text-main);"><?= htmlspecialchars((string)$b['judul_buku'], ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><span class="badge badge-accent"><?= htmlspecialchars($labelGenre, ENT_QUOTES, 'UTF-8') ?></span></td>
+                            <td style="color:var(--text-muted);"><?= htmlspecialchars((string)($b['nama_satuan'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                            <td class="mono" style="font-weight:600;">Rp <?= number_format((float)$b['harga_jual'], 0, ',', '.') ?></td>
+                            <td><span class="badge <?= $isAktif ? 'badge-success' : 'badge-danger' ?>"><?= $isAktif ? 'Aktif' : 'Nonaktif' ?></span></td>
                             <?php if ($canManage): ?>
                                 <td>
                                     <div class="table-actions">
                                         <button type="button" class="btn btn-secondary btn-sm" 
                                                 data-open-modal="modal-buku" 
-                                                data-item='<?= e($rawEditData) ?>'>
+                                                data-item='<?= htmlspecialchars($rawEditData, ENT_QUOTES, 'UTF-8') ?>'>
                                             Ubah
                                         </button>
-                                        <form method="post" action="?action=buku_hapus" data-confirm="Hapus permanen buku &quot;<?= e($b['judul_buku']) ?>&quot;?">
+                                        <form method="post" action="?action=buku_hapus" data-confirm="Hapus permanen buku "<?= htmlspecialchars((string)$b['judul_buku'], ENT_QUOTES, 'UTF-8') ?>"?">
                                             <?= csrf_field() ?>
                                             <input type="hidden" name="idbarang" value="<?= (int)$b['id_buku'] ?>">
                                             <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);" title="Hapus">
@@ -220,7 +245,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modal Form Tambah / Ubah Buku ================= -->
 <?php if ($canManage): ?>
 <div class="modal-backdrop" id="modal-buku" role="dialog" aria-modal="true" aria-labelledby="modal-buku-title">
     <div class="modal-dialog">
@@ -233,7 +257,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Katalog Buku</span>
                     <h3 class="modal-title" id="modal-buku-title">Tambah Buku</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -246,8 +270,8 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <div class="form-group">
                         <label class="form-label" for="buku_jenis">Kategori / Genre <span class="req">*</span></label>
                         <select name="jenis" id="buku_jenis" class="form-control" required>
-                            <?php foreach (GENRE as $kode => $labelNama): ?>
-                                <option value="<?= e($kode) ?>"><?= e($labelNama) ?></option>
+                            <?php foreach ($genreList as $kode => $labelNama): ?>
+                                <option value="<?= htmlspecialchars($kode, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($labelNama, ENT_QUOTES, 'UTF-8') ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -256,7 +280,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         <label class="form-label" for="buku_satuan">Satuan <span class="req">*</span></label>
                         <select name="idsatuan" id="buku_satuan" class="form-control" required>
                             <?php foreach ($daftarSatuan as $s): ?>
-                                <option value="<?= (int)$s['idsatuan'] ?>"><?= e($s['nama_satuan']) ?></option>
+                                <option value="<?= (int)$s['idsatuan'] ?>"><?= htmlspecialchars((string)$s['nama_satuan'], ENT_QUOTES, 'UTF-8') ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -288,4 +312,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 <?php endif; ?>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

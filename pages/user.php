@@ -1,21 +1,11 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Manajemen Pengguna
- */
-
 auth_require_page('user');
 
-$stmt = $pdo->query('
-    SELECT u.iduser, u.username, u.idrole, r.nama_role
-    FROM `user` u
-    LEFT JOIN role r ON u.idrole = r.idrole
-    ORDER BY u.iduser ASC
-');
-$daftarUser = $stmt->fetchAll();
+$daftarUser = $pdo->query('SELECT iduser, username, idrole, nama_role FROM v_user ORDER BY iduser ASC')->fetchAll();
 
-$daftarRole = $pdo->query('SELECT idrole, nama_role FROM role ORDER BY idrole ASC')->fetchAll();
+$daftarRole = $pdo->query('SELECT idrole, nama_role FROM v_role ORDER BY idrole ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
@@ -64,24 +54,24 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                                 <div class="user-avatar" style="width:32px; height:32px; font-size:0.85rem;">
                                     <?= strtoupper(substr($u['username'], 0, 1)) ?>
                                 </div>
-                                <span style="font-weight:600;"><?= e($u['username']) ?></span>
+                                <span style="font-weight:600;"><?= htmlspecialchars((string)$u['username'], ENT_QUOTES, 'UTF-8') ?></span>
                                 <?php if ($isSelf): ?>
                                     <span class="badge badge-accent" style="font-size:0.65rem;">Akun Anda</span>
                                 <?php endif; ?>
                             </div>
                         </td>
                         <td>
-                            <span class="badge badge-info"><?= e($u['nama_role'] ?? 'Tidak Terdefinisi') ?></span>
+                            <span class="badge badge-info"><?= htmlspecialchars((string)($u['nama_role'] ?? 'Tidak Terdefinisi'), ENT_QUOTES, 'UTF-8') ?></span>
                         </td>
                         <td>
                             <div class="table-actions">
                                 <button type="button" class="btn btn-secondary btn-sm"
                                         data-open-modal="modal-user"
-                                        data-item='<?= e($editData) ?>'>
+                                        data-item='<?= htmlspecialchars($editData, ENT_QUOTES, 'UTF-8') ?>'>
                                     Ubah
                                 </button>
                                 <?php if (!$isSelf): ?>
-                                    <form method="post" action="?action=user_hapus" data-confirm="Hapus akun pengguna &quot;<?= e($u['username']) ?>&quot;?">
+                                    <form method="post" action="?action=user_hapus" data-confirm='Hapus akun pengguna "<?= htmlspecialchars((string)$u['username'], ENT_QUOTES, 'UTF-8') ?>"?'>
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="iduser" value="<?= (int)$u['iduser'] ?>">
                                         <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger);">Hapus</button>
@@ -96,7 +86,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modal Form User ================= -->
 <div class="modal-backdrop" id="modal-user" role="dialog" aria-modal="true" aria-labelledby="modal-user-title">
     <div class="modal-dialog">
         <form method="post" action="?action=user_simpan">
@@ -108,7 +97,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Akun Sistem</span>
                     <h3 class="modal-title" id="modal-user-title">Tambah Pengguna</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -121,7 +110,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <label class="form-label" for="user_role">Role Wewenang <span class="req">*</span></label>
                     <select name="idrole" id="user_role" class="form-control" required>
                         <?php foreach ($daftarRole as $r): ?>
-                            <option value="<?= (int)$r['idrole'] ?>"><?= e($r['nama_role']) ?></option>
+                            <option value="<?= (int)$r['idrole'] ?>"><?= htmlspecialchars((string)$r['nama_role'], ENT_QUOTES, 'UTF-8') ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -150,4 +139,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

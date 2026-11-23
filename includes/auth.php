@@ -1,10 +1,6 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Authentication & RBAC Guard
- */
-
 if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
     session_start();
 }
@@ -39,14 +35,6 @@ function auth_role_name(): string
     return (string)($_SESSION['auth_user']['nama_role'] ?? 'Pengunjung');
 }
 
-/**
- * Aturan hak akses modul berdasarkan nama role:
- * 1: Administrator -> Semua modul (CRUD)
- * 2: Kasir -> dashboard, penjualan, laporan-penjualan, buku (view)
- * 3: Gudang -> dashboard, penerimaan, kartu-stok, retur, buku (view)
- * 4: Purchasing -> dashboard, pengadaan, penerimaan, vendor, satuan, buku (view)
- * 5: Supervisor -> dashboard, laporan-penjualan, kartu-stok, pengadaan (view), penerimaan (view), penjualan (view), margin (view), retur (view)
- */
 function auth_has_permission(string $page): bool
 {
     if (!auth_check()) {
@@ -63,13 +51,13 @@ function auth_has_permission(string $page): bool
             'dashboard', 'penjualan', 'laporan-penjualan', 'buku'
         ],
         'Gudang' => [
-            'dashboard', 'penerimaan', 'kartu-stok', 'retur', 'buku'
+            'dashboard', 'penerimaan', 'kartu-stok', 'buku'
         ],
         'Purchasing' => [
             'dashboard', 'pengadaan', 'penerimaan', 'vendor', 'satuan', 'buku'
         ],
         'Supervisor' => [
-            'dashboard', 'laporan-penjualan', 'kartu-stok', 'pengadaan', 'penerimaan', 'penjualan', 'retur', 'margin', 'buku'
+            'dashboard', 'laporan-penjualan', 'kartu-stok', 'pengadaan', 'penerimaan', 'penjualan', 'margin', 'buku'
         ],
     ];
 
@@ -77,9 +65,6 @@ function auth_has_permission(string $page): bool
     return in_array($page, $allowedPages, true);
 }
 
-/**
- * Menentukan apakah user berhak mengubah data (Create/Update/Delete) pada modul tertentu
- */
 function auth_can_manage(string $page): bool
 {
     if (!auth_check()) {
@@ -93,7 +78,7 @@ function auth_can_manage(string $page): bool
 
     $writePermissions = [
         'Kasir' => ['penjualan'],
-        'Gudang' => ['penerimaan', 'retur'],
+        'Gudang' => ['penerimaan'],
         'Purchasing' => ['pengadaan', 'penerimaan', 'vendor', 'satuan'],
         'Supervisor' => ['margin'],
     ];
@@ -105,8 +90,15 @@ function auth_can_manage(string $page): bool
 function auth_require_page(string $page): void
 {
     if (!auth_check()) {
-        flash('warning', 'Silakan masuk terlebih dahulu untuk mengakses sistem.');
-        redirect('?page=login');
+        if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
+            session_start();
+        }
+        $_SESSION['flash_notification'] = [
+            'type'    => 'warning',
+            'message' => 'Silakan masuk terlebih dahulu untuk mengakses sistem.',
+        ];
+        header('Location: ?page=login');
+        exit;
     }
 
     if (!auth_has_permission($page)) {
@@ -122,7 +114,7 @@ function auth_require_page(string $page): void
                     </svg>
                 </div>
                 <h2>Akses Ditolak (403 Forbidden)</h2>
-                <p>Role Anda saat ini (<strong><?= e(auth_role_name()) ?></strong>) tidak memiliki otorisasi untuk mengakses halaman <strong><?= e($page) ?></strong>.</p>
+                <p>Role Anda saat ini (<strong><?= htmlspecialchars(auth_role_name(), ENT_QUOTES, 'UTF-8') ?></strong>) tidak memiliki otorisasi untuk mengakses halaman <strong><?= htmlspecialchars($page, ENT_QUOTES, 'UTF-8') ?></strong>.</p>
                 <div style="margin-top: 24px;">
                     <a href="?page=dashboard" class="btn btn-primary">Kembali ke Dashboard</a>
                 </div>
@@ -159,7 +151,6 @@ function auth_login(PDO $pdo, string $username, string $password): array
         return ['ok' => false, 'pesan' => 'Password tidak cocok.'];
     }
 
-    // Set Session
     $_SESSION['auth_user'] = [
         'iduser'    => (int)$user['iduser'],
         'username'  => (string)$user['username'],
@@ -168,7 +159,6 @@ function auth_login(PDO $pdo, string $username, string $password): array
         'login_at'  => date('Y-m-d H:i:s'),
     ];
 
-    // Regenerate session id to protect against session fixation
     if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
         session_regenerate_id(true);
     }

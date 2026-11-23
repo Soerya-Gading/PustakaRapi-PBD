@@ -1,43 +1,26 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Transaksi Pengadaan
- */
-
 auth_require_page('pengadaan');
 
 $canManage = auth_can_manage('pengadaan');
 
-// Ambil riwayat transaksi pengadaan
-$stmt = $pdo->query('
-    SELECT p.idpengadaan, p.timestamp, p.status, p.subtotal_nilai, p.ppn, p.total_nilai,
-           v.nama_vendor, u.username,
-           COUNT(dp.iddetail_pengadaan) AS item_count
-    FROM pengadaan p
-    LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor
-    LEFT JOIN `user` u ON p.user_iduser = u.iduser
-    LEFT JOIN detail_pengadaan dp ON p.idpengadaan = dp.idpengadaan
-    GROUP BY p.idpengadaan, p.timestamp, p.status, p.subtotal_nilai, p.ppn, p.total_nilai, v.nama_vendor, u.username
-    ORDER BY p.idpengadaan DESC
-');
-$daftarPengadaan = $stmt->fetchAll();
+$daftarPengadaan = $pdo->query('SELECT * FROM v_pengadaan ORDER BY idpengadaan DESC')->fetchAll();
 
-// Ambil detail pengadaan per transaksi untuk modal detail
 $detailByPengadaan = [];
-$stmtDetail = $pdo->query('
-    SELECT dp.idpengadaan, dp.jumlah, dp.harga_satuan, dp.sub_total, b.nama AS judul_buku, s.nama_satuan
-    FROM detail_pengadaan dp
-    LEFT JOIN barang b ON dp.idbarang = b.idbarang
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-');
+$stmtDetail = $pdo->query('SELECT * FROM v_detail_pengadaan ORDER BY iddetail_pengadaan ASC');
 foreach ($stmtDetail->fetchAll() as $d) {
     $detailByPengadaan[(int)$d['idpengadaan']][] = $d;
 }
 
-// Data referensi untuk form pengadaan baru
 $daftarVendor = $pdo->query('SELECT idvendor, nama_vendor FROM vendor WHERE status = "A" ORDER BY nama_vendor ASC')->fetchAll();
-$daftarBuku = $pdo->query('SELECT idbarang, nama, harga FROM barang WHERE status = 1 ORDER BY nama ASC')->fetchAll();
+$daftarBuku = $pdo->query('SELECT id_buku AS idbarang, judul_buku AS nama, harga_jual AS harga FROM v_daftar_buku WHERE kode_status = 1 ORDER BY judul_buku ASC')->fetchAll();
+
+$statusTrxMap = [
+    'S' => ['Selesai', 'badge-success'],
+    'P' => ['Proses', 'badge-warning'],
+    'B' => ['Batal', 'badge-danger'],
+];
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
@@ -86,18 +69,22 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     </tr>
                 <?php else: ?>
                     <?php foreach ($daftarPengadaan as $po): ?>
+                        <?php
+                        $stKode = strtoupper(trim((string)$po['status']));
+                        $stInfo = $statusTrxMap[$stKode] ?? [$stKode, 'badge-muted'];
+                        ?>
                         <tr>
                             <td class="mono" style="font-weight:700; color:var(--text-subtle);">#PO-<?= (int)$po['idpengadaan'] ?></td>
-                            <td style="font-size:0.86rem;"><?= format_tanggal($po['timestamp']) ?></td>
-                            <td style="font-weight:600; color:var(--text-main);"><?= e($po['nama_vendor'] ?? '—') ?></td>
-                            <td><?= e($po['username'] ?? '—') ?></td>
+                            <td style="font-size:0.86rem;"><?= !empty($po['timestamp']) ? date('d M Y, H:i', strtotime((string)$po['timestamp'])) : '—' ?></td>
+                            <td style="font-weight:600; color:var(--text-main);"><?= htmlspecialchars((string)($po['nama_vendor'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><?= htmlspecialchars((string)($po['username'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
                             <td>
                                 <span class="badge badge-muted"><?= (int)$po['item_count'] ?> Judul Buku</span>
                             </td>
                             <td class="mono" style="text-align:right; font-weight:700; color:var(--text-main);">
-                                <?= rupiah($po['total_nilai']) ?>
+                                Rp <?= number_format((float)$po['total_nilai'], 0, ',', '.') ?>
                             </td>
-                            <td><?= render_badge_status((string)$po['status'], 'transaksi') ?></td>
+                            <td><span class="badge <?= $stInfo[1] ?>"><?= htmlspecialchars($stInfo[0], ENT_QUOTES, 'UTF-8') ?></span></td>
                             <td style="text-align:right;">
                                 <button type="button" class="btn btn-secondary btn-sm" data-open-modal="modal-po-detail-<?= (int)$po['idpengadaan'] ?>">
                                     Detail
@@ -111,9 +98,12 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modals Detail Pengadaan ================= -->
 <?php foreach ($daftarPengadaan as $po): ?>
-    <?php $poItems = $detailByPengadaan[(int)$po['idpengadaan']] ?? []; ?>
+    <?php
+    $poItems = $detailByPengadaan[(int)$po['idpengadaan']] ?? [];
+    $stKode = strtoupper(trim((string)$po['status']));
+    $stInfo = $statusTrxMap[$stKode] ?? [$stKode, 'badge-muted'];
+    ?>
     <div class="modal-backdrop" id="modal-po-detail-<?= (int)$po['idpengadaan'] ?>" role="dialog" aria-modal="true">
         <div class="modal-dialog modal-lg">
             <div class="modal-header">
@@ -121,17 +111,17 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Purchase Order</span>
                     <h3 class="modal-title">Rincian Pengadaan #PO-<?= (int)$po['idpengadaan'] ?></h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
             <div class="modal-body">
                 <div style="display:flex; justify-content:space-between; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--border-light); font-size:0.88rem;">
                     <div>
-                        <strong>Vendor:</strong> <?= e($po['nama_vendor']) ?><br>
-                        <strong>Pembuat:</strong> <?= e($po['username']) ?>
+                        <strong>Vendor:</strong> <?= htmlspecialchars((string)($po['nama_vendor'] ?? '—'), ENT_QUOTES, 'UTF-8') ?><br>
+                        <strong>Pembuat:</strong> <?= htmlspecialchars((string)($po['username'] ?? '—'), ENT_QUOTES, 'UTF-8') ?>
                     </div>
                     <div style="text-align:right;">
-                        <strong>Tanggal:</strong> <?= format_tanggal($po['timestamp']) ?><br>
-                        <strong>Status:</strong> <?= render_badge_status((string)$po['status'], 'transaksi') ?>
+                        <strong>Tanggal:</strong> <?= !empty($po['timestamp']) ? date('d M Y, H:i', strtotime((string)$po['timestamp'])) : '—' ?><br>
+                        <strong>Status:</strong> <span class="badge <?= $stInfo[1] ?>"><?= htmlspecialchars($stInfo[0], ENT_QUOTES, 'UTF-8') ?></span>
                     </div>
                 </div>
 
@@ -148,10 +138,10 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         <tbody>
                             <?php foreach ($poItems as $item): ?>
                                 <tr>
-                                    <td style="font-weight:600;"><?= e($item['judul_buku']) ?></td>
-                                    <td class="mono" style="text-align:center;"><?= (int)$item['jumlah'] ?> <?= e($item['nama_satuan']) ?></td>
-                                    <td class="mono" style="text-align:right;"><?= rupiah($item['harga_satuan']) ?></td>
-                                    <td class="mono" style="text-align:right; font-weight:600;"><?= rupiah($item['sub_total']) ?></td>
+                                    <td style="font-weight:600;"><?= htmlspecialchars((string)($item['judul_buku'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                                    <td class="mono" style="text-align:center;"><?= (int)$item['jumlah'] ?> <?= htmlspecialchars((string)($item['nama_satuan'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
+                                    <td class="mono" style="text-align:right;">Rp <?= number_format((float)$item['harga_satuan'], 0, ',', '.') ?></td>
+                                    <td class="mono" style="text-align:right; font-weight:600;">Rp <?= number_format((float)$item['sub_total'], 0, ',', '.') ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -162,15 +152,15 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <div style="min-width:240px; font-size:0.9rem;">
                         <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
                             <span style="color:var(--text-muted);">Subtotal:</span>
-                            <span class="mono"><?= rupiah($po['subtotal_nilai']) ?></span>
+                            <span class="mono">Rp <?= number_format((float)$po['subtotal_nilai'], 0, ',', '.') ?></span>
                         </div>
                         <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
                             <span style="color:var(--text-muted);">PPN (11%):</span>
-                            <span class="mono"><?= rupiah($po['ppn']) ?></span>
+                            <span class="mono">Rp <?= number_format((float)$po['ppn'], 0, ',', '.') ?></span>
                         </div>
                         <div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px dashed var(--border-light); font-weight:700; font-size:1.05rem;">
                             <span>Total Pengadaan:</span>
-                            <span class="mono" style="color:var(--accent-primary);"><?= rupiah($po['total_nilai']) ?></span>
+                            <span class="mono" style="color:var(--accent-primary);">Rp <?= number_format((float)$po['total_nilai'], 0, ',', '.') ?></span>
                         </div>
                     </div>
                 </div>
@@ -182,7 +172,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 <?php endforeach; ?>
 
-<!-- ================= Modal Buat Pengadaan Baru ================= -->
 <?php if ($canManage): ?>
 <div class="modal-backdrop" id="modal-pengadaan-baru" role="dialog" aria-modal="true" aria-labelledby="modal-pengadaan-title">
     <div class="modal-dialog modal-lg">
@@ -194,7 +183,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Form Transaksi</span>
                     <h3 class="modal-title" id="modal-pengadaan-title">Buat Pengadaan Buku Baru</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -203,7 +192,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <select name="idvendor" id="po_vendor" class="form-control" required>
                         <option value="">-- Pilih Vendor Penerbit --</option>
                         <?php foreach ($daftarVendor as $v): ?>
-                            <option value="<?= (int)$v['idvendor'] ?>"><?= e($v['nama_vendor']) ?></option>
+                            <option value="<?= (int)$v['idvendor'] ?>"><?= htmlspecialchars((string)$v['nama_vendor'], ENT_QUOTES, 'UTF-8') ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -230,25 +219,25 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                             <tr class="po-item-row">
                                 <td>
                                     <select name="items[0][idbarang]" class="form-control item-select-buku" required>
-                                        <option value="">-- Pilih Buku --</option>
+                                        <option value="" data-harga="0">-- Pilih Buku --</option>
                                         <?php foreach ($daftarBuku as $b): ?>
                                             <option value="<?= (int)$b['idbarang'] ?>" data-harga="<?= (int)$b['harga'] ?>">
-                                                <?= e($b['nama']) ?>
+                                                <?= htmlspecialchars((string)$b['nama'], ENT_QUOTES, 'UTF-8') ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
                                 </td>
                                 <td>
-                                    <input type="number" name="items[0][jumlah]" class="form-control mono item-qty" min="1" value="10" required>
+                                    <input type="number" name="items[0][jumlah]" class="form-control mono item-qty" min="1" value="1" required>
                                 </td>
                                 <td>
-                                    <input type="number" name="items[0][harga_satuan]" class="form-control mono item-harga" min="0" step="500" value="50000" required>
+                                    <input type="number" class="form-control mono item-harga" value="0" readonly>
                                 </td>
                                 <td class="mono item-subtotal" style="text-align:right; font-weight:600;">
-                                    Rp 500.000
+                                    Rp 0
                                 </td>
                                 <td style="text-align:center;">
-                                    <button type="button" class="btn-ghost btn-hapus-baris-po" style="color:var(--danger); padding:4px;" title="Hapus baris">&times;</button>
+                                    <button type="button" class="btn-ghost btn-hapus-baris-po" style="color:var(--danger); padding:4px;" title="Hapus baris">×</button>
                                 </td>
                             </tr>
                         </tbody>
@@ -287,9 +276,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const wrap = document.getElementById('baris-item-po-wrap');
     const btnTambah = document.getElementById('btn-tambah-baris-po');
 
+    function sinkronHargaRow(row) {
+        const select = row.querySelector('.item-select-buku');
+        const selectedOpt = select.options[select.selectedIndex];
+        const harga = parseInt((selectedOpt && selectedOpt.dataset.harga) ? selectedOpt.dataset.harga : '0', 10);
+        row.querySelector('.item-harga').value = harga;
+    }
+
     function hitungSemua() {
         let subtotal = 0;
         document.querySelectorAll('.po-item-row').forEach(row => {
+            sinkronHargaRow(row);
             const qty = parseInt(row.querySelector('.item-qty').value || 0, 10);
             const harga = parseInt(row.querySelector('.item-harga').value || 0, 10);
             const sub = qty * harga;
@@ -312,10 +309,9 @@ document.addEventListener('DOMContentLoaded', () => {
             newRow.querySelector('.item-select-buku').name = `items[${rowIndex}][idbarang]`;
             newRow.querySelector('.item-select-buku').value = '';
             newRow.querySelector('.item-qty').name = `items[${rowIndex}][jumlah]`;
-            newRow.querySelector('.item-qty').value = '10';
-            newRow.querySelector('.item-harga').name = `items[${rowIndex}][harga_satuan]`;
-            newRow.querySelector('.item-harga').value = '50000';
-            newRow.querySelector('.item-subtotal').textContent = 'Rp 500.000';
+            newRow.querySelector('.item-qty').value = '1';
+            newRow.querySelector('.item-harga').value = '0';
+            newRow.querySelector('.item-subtotal').textContent = 'Rp 0';
             wrap.appendChild(newRow);
             rowIndex++;
             pasangListener(newRow);
@@ -345,4 +341,3 @@ document.addEventListener('DOMContentLoaded', () => {
 <?php endif; ?>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

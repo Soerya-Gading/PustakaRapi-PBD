@@ -1,73 +1,40 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Penerimaan Barang & Dampak Stok
- */
-
 auth_require_page('penerimaan');
 
 $canManage = auth_can_manage('penerimaan');
 
-// Daftar histori penerimaan
-$stmt = $pdo->query('
-    SELECT pr.idpenerimaan, pr.created_at, pr.status, pr.idpengadaan,
-           u.username, v.nama_vendor,
-           COUNT(dp.iddetail_penerimaan) AS total_item,
-           COALESCE(SUM(dp.jumlah_terima), 0) AS total_qty
-    FROM penerimaan pr
-    LEFT JOIN `user` u ON pr.iduser = u.iduser
-    LEFT JOIN pengadaan pg ON pr.idpengadaan = pg.idpengadaan
-    LEFT JOIN vendor v ON pg.vendor_idvendor = v.idvendor
-    LEFT JOIN detail_penerimaan dp ON pr.idpenerimaan = dp.idpenerimaan
-    GROUP BY pr.idpenerimaan, pr.created_at, pr.status, pr.idpengadaan, u.username, v.nama_vendor
-    ORDER BY pr.idpenerimaan DESC
-');
-$daftarPenerimaan = $stmt->fetchAll();
+$daftarPenerimaan = $pdo->query('SELECT * FROM v_penerimaan ORDER BY idpenerimaan DESC')->fetchAll();
 
-// Detail penerimaan per ID untuk modal rincian
 $detailByPenerimaan = [];
-$stmtDetail = $pdo->query('
-    SELECT dp.idpenerimaan, dp.jumlah_terima, dp.harga_satuan_terima, dp.sub_total_terima,
-           b.nama AS judul_buku, s.nama_satuan
-    FROM detail_penerimaan dp
-    LEFT JOIN barang b ON dp.barang_idbarang = b.idbarang
-    LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-');
+$stmtDetail = $pdo->query('SELECT * FROM v_detail_penerimaan ORDER BY iddetail_penerimaan ASC');
 foreach ($stmtDetail->fetchAll() as $d) {
     $detailByPenerimaan[(int)$d['idpenerimaan']][] = $d;
 }
 
-// Ambil pengadaan yang masih berstatus 'P' (Pending / Belum Diterima)
-$stmtPendingPO = $pdo->query('
-    SELECT p.idpengadaan, p.timestamp, v.nama_vendor
-    FROM pengadaan p
-    LEFT JOIN vendor v ON p.vendor_idvendor = v.idvendor
-    WHERE p.status = "P"
-    ORDER BY p.idpengadaan DESC
-');
-$pengadaanPending = $stmtPendingPO->fetchAll();
+$pengadaanPending = $pdo->query("SELECT idpengadaan, timestamp, nama_vendor FROM v_pengadaan WHERE status = 'P' ORDER BY idpengadaan DESC")->fetchAll();
 
-// Siapkan data detail item untuk tiap PO pending dalam JSON agar JS dapat render dinamis
 $poItemsMap = [];
 if (!empty($pengadaanPending)) {
     $stmtPoItems = $pdo->query('
-        SELECT dp.idpengadaan, dp.idbarang,
-               dp.jumlah - COALESCE((SELECT SUM(dr.jumlah_terima)
-                   FROM detail_penerimaan dr JOIN penerimaan pr ON pr.idpenerimaan=dr.idpenerimaan
-                   WHERE pr.idpengadaan=dp.idpengadaan AND dr.barang_idbarang=dp.idbarang),0) AS jumlah,
-               dp.harga_satuan, b.nama AS judul_buku, s.nama_satuan
-        FROM detail_pengadaan dp
-        LEFT JOIN barang b ON dp.idbarang = b.idbarang
-        LEFT JOIN satuan s ON b.idsatuan = s.idsatuan
-        HAVING jumlah>0
+        SELECT idpengadaan, idbarang, sisa_terima AS jumlah, harga_satuan, judul_buku, nama_satuan, stok_saat_ini
+        FROM v_detail_pengadaan
+        WHERE sisa_terima > 0
+        ORDER BY iddetail_pengadaan ASC
     ');
     foreach ($stmtPoItems->fetchAll() as $pi) {
-        $stk = BackendAdapter::hitungStokBuku($pdo, (int)$pi['idbarang']);
-        $pi['stok_saat_ini'] = $stk['tercatat'] ? $stk['stok'] : 0;
+        $pi['jumlah'] = (int)$pi['jumlah'];
+        $pi['stok_saat_ini'] = (int)$pi['stok_saat_ini'];
         $poItemsMap[(int)$pi['idpengadaan']][] = $pi;
     }
 }
+
+$statusTrxMap = [
+    'S' => ['Selesai', 'badge-success'],
+    'P' => ['Proses', 'badge-warning'],
+    'B' => ['Batal', 'badge-danger'],
+];
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
@@ -77,7 +44,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         <div class="card-title-group">
             <h2>Penerimaan Barang (Goods Receipt)</h2>
             <p class="card-subtitle">
-                Pencatatan penerimaan fisik buku dari vendor. Setiap barang yang diterima otomatis menambah persediaan di <code>kartu_stok</code>.
+                Pencatatan fisik buku dari vendor. Setiap barang yang diterima otomatis menambah persediaan di <code>kartu_stok</code> melalui trigger <code>trg_penerimaan_stok_masuk</code>.
             </p>
         </div>
         <?php if ($canManage): ?>
@@ -116,16 +83,20 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     </tr>
                 <?php else: ?>
                     <?php foreach ($daftarPenerimaan as $rec): ?>
+                        <?php
+                        $stKode = strtoupper(trim((string)$rec['status']));
+                        $stInfo = $statusTrxMap[$stKode] ?? [$stKode, 'badge-muted'];
+                        ?>
                         <tr>
                             <td class="mono" style="font-weight:700; color:var(--text-subtle);">#RC-<?= (int)$rec['idpenerimaan'] ?></td>
-                            <td style="font-size:0.86rem;"><?= format_tanggal($rec['created_at']) ?></td>
+                            <td style="font-size:0.86rem;"><?= !empty($rec['created_at']) ? date('d M Y, H:i', strtotime((string)$rec['created_at'])) : '—' ?></td>
                             <td class="mono">PO #<?= (int)$rec['idpengadaan'] ?></td>
-                            <td style="font-weight:600;"><?= e($rec['nama_vendor'] ?? '—') ?></td>
-                            <td><?= e($rec['username']) ?></td>
+                            <td style="font-weight:600;"><?= htmlspecialchars((string)($rec['nama_vendor'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><?= htmlspecialchars((string)($rec['username'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
                             <td class="mono" style="text-align:center; font-weight:700;">
                                 <?= (int)$rec['total_qty'] ?> Eksemplar
                             </td>
-                            <td><?= render_badge_status((string)$rec['status'], 'transaksi') ?></td>
+                            <td><span class="badge <?= $stInfo[1] ?>"><?= htmlspecialchars($stInfo[0], ENT_QUOTES, 'UTF-8') ?></span></td>
                             <td style="text-align:right;">
                                 <button type="button" class="btn btn-secondary btn-sm" data-open-modal="modal-rec-detail-<?= (int)$rec['idpenerimaan'] ?>">
                                     Detail
@@ -139,7 +110,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modals Detail Penerimaan ================= -->
 <?php foreach ($daftarPenerimaan as $rec): ?>
     <?php $recItems = $detailByPenerimaan[(int)$rec['idpenerimaan']] ?? []; ?>
     <div class="modal-backdrop" id="modal-rec-detail-<?= (int)$rec['idpenerimaan'] ?>" role="dialog" aria-modal="true">
@@ -149,17 +119,17 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Bukti Terima Gudang</span>
                     <h3 class="modal-title">Penerimaan #RC-<?= (int)$rec['idpenerimaan'] ?></h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
             <div class="modal-body">
                 <div style="display:flex; justify-content:space-between; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--border-light); font-size:0.88rem;">
                     <div>
                         <strong>No. PO:</strong> PO #<?= (int)$rec['idpengadaan'] ?><br>
-                        <strong>Vendor:</strong> <?= e($rec['nama_vendor']) ?>
+                        <strong>Vendor:</strong> <?= htmlspecialchars((string)($rec['nama_vendor'] ?? '—'), ENT_QUOTES, 'UTF-8') ?>
                     </div>
                     <div style="text-align:right;">
-                        <strong>Tanggal Diterima:</strong> <?= format_tanggal($rec['created_at']) ?><br>
-                        <strong>Penerima:</strong> <?= e($rec['username']) ?>
+                        <strong>Tanggal Diterima:</strong> <?= !empty($rec['created_at']) ? date('d M Y, H:i', strtotime((string)$rec['created_at'])) : '—' ?><br>
+                        <strong>Penerima:</strong> <?= htmlspecialchars((string)($rec['username'] ?? '—'), ENT_QUOTES, 'UTF-8') ?>
                     </div>
                 </div>
 
@@ -176,12 +146,12 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         <tbody>
                             <?php foreach ($recItems as $item): ?>
                                 <tr>
-                                    <td style="font-weight:600;"><?= e($item['judul_buku']) ?></td>
+                                    <td style="font-weight:600;"><?= htmlspecialchars((string)($item['judul_buku'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
                                     <td class="mono" style="text-align:center; font-weight:700; color:var(--success-text);">
-                                        +<?= (int)$item['jumlah_terima'] ?> <?= e($item['nama_satuan']) ?>
+                                        +<?= (int)$item['jumlah_terima'] ?> <?= htmlspecialchars((string)($item['nama_satuan'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
                                     </td>
-                                    <td class="mono" style="text-align:right;"><?= rupiah($item['harga_satuan_terima']) ?></td>
-                                    <td class="mono" style="text-align:right; font-weight:600;"><?= rupiah($item['sub_total_terima']) ?></td>
+                                    <td class="mono" style="text-align:right;">Rp <?= number_format((float)$item['harga_satuan_terima'], 0, ',', '.') ?></td>
+                                    <td class="mono" style="text-align:right; font-weight:600;">Rp <?= number_format((float)$item['sub_total_terima'], 0, ',', '.') ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -195,7 +165,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 <?php endforeach; ?>
 
-<!-- ================= Modal Form Penerimaan Baru ================= -->
 <?php if ($canManage): ?>
 <div class="modal-backdrop" id="modal-terima-baru" role="dialog" aria-modal="true" aria-labelledby="modal-terima-title">
     <div class="modal-dialog modal-lg">
@@ -207,7 +176,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Operasional Gudang</span>
                     <h3 class="modal-title" id="modal-terima-title">Penerimaan Barang Dari Pengadaan</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -222,8 +191,9 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         <select name="idpengadaan" id="select-po-terima" class="form-control" required>
                             <option value="">-- Pilih Nomor PO --</option>
                             <?php foreach ($pengadaanPending as $po): ?>
+                                <?php $tglPo = !empty($po['timestamp']) ? date('d M Y, H:i', strtotime((string)$po['timestamp'])) : '—'; ?>
                                 <option value="<?= (int)$po['idpengadaan'] ?>">
-                                    PO #<?= (int)$po['idpengadaan'] ?> — <?= e($po['nama_vendor']) ?> (<?= format_tanggal($po['timestamp']) ?>)
+                                    PO #<?= (int)$po['idpengadaan'] ?> — <?= htmlspecialchars((string)$po['nama_vendor'], ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($tglPo, ENT_QUOTES, 'UTF-8') ?>)
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -282,22 +252,24 @@ document.addEventListener('DOMContentLoaded', () => {
             if (submitBtn) submitBtn.disabled = false;
 
             poItemsMap[poId].forEach((item, index) => {
+                const stokAwal = parseInt(item.stok_saat_ini || 0, 10);
+                const sisa = parseInt(item.jumlah || 0, 10);
+
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td style="font-weight:600;">
                         ${item.judul_buku}
                         <input type="hidden" name="items[${index}][idbarang]" value="${item.idbarang}">
-                        <input type="hidden" name="items[${index}][harga_satuan]" value="${item.harga_satuan}">
                     </td>
-                    <td class="mono" style="text-align:center;">${item.jumlah} ${item.nama_satuan}</td>
+                    <td class="mono" style="text-align:center;">${sisa} ${item.nama_satuan}</td>
                     <td>
                         <input type="number" name="items[${index}][jumlah_terima]" 
                                class="form-control mono item-terima-qty" 
-                               min="1" max="${item.jumlah}" value="${item.jumlah}" required>
+                               min="0" max="${sisa}" value="${sisa}" required>
                     </td>
                     <td style="text-align:center;">
                         <span class="badge badge-success item-stock-preview">
-                            ${item.stok_saat_ini} &rarr; ${item.stok_saat_ini + item.jumlah}
+                            ${stokAwal} → ${stokAwal + sisa}
                         </span>
                     </td>
                 `;
@@ -307,8 +279,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 qtyInput.addEventListener('input', () => {
                     const terima = parseInt(qtyInput.value || 0, 10);
-                    const newStock = item.stok_saat_ini + terima;
-                    previewBadge.innerHTML = `${item.stok_saat_ini} &rarr; ${newStock}`;
+                    previewBadge.innerHTML = `${stokAwal} → ${stokAwal + terima}`;
                 });
 
                 tbody.appendChild(tr);
@@ -320,4 +291,3 @@ document.addEventListener('DOMContentLoaded', () => {
 <?php endif; ?>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

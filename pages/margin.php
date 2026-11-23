@@ -1,24 +1,11 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Halaman Margin Penjualan
- */
-
 auth_require_page('margin');
 
 $canManage = auth_can_manage('margin');
 
-$stmt = $pdo->query('
-    SELECT m.idmargin_penjualan, m.persen, m.status, m.created_at, m.updated_at, u.username,
-           COUNT(p.idpenjualan) AS total_transaksi
-    FROM margin_penjualan m
-    LEFT JOIN `user` u ON m.iduser = u.iduser
-    LEFT JOIN penjualan p ON m.idmargin_penjualan = p.idmargin_penjualan
-    GROUP BY m.idmargin_penjualan, m.persen, m.status, m.created_at, m.updated_at, u.username
-    ORDER BY m.persen ASC
-');
-$daftarMargin = $stmt->fetchAll();
+$daftarMargin = $pdo->query('SELECT * FROM v_margin_penjualan ORDER BY persen ASC')->fetchAll();
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
@@ -76,6 +63,8 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                             'action_title'       => 'Ubah Margin: ' . $m['persen'] . '%',
                         ], JSON_HEX_APOS | JSON_HEX_QUOT);
                         $isTerpakai = (int)$m['total_transaksi'] > 0;
+                        $waktu = $m['updated_at'] ?: $m['created_at'];
+                        $isAktif = strtoupper(trim((string)$m['status'])) === '1' || strtoupper(trim((string)$m['status'])) === 'A';
                         ?>
                         <tr>
                             <td class="mono" style="font-weight:600; color:var(--text-subtle);">#<?= (int)$m['idmargin_penjualan'] ?></td>
@@ -85,23 +74,25 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                                 </span>
                             </td>
                             <td style="color:var(--text-main); font-weight:500;">
-                                <?= e($m['username'] ?? 'Sistem') ?>
+                                <?= htmlspecialchars((string)($m['username'] ?? 'Sistem'), ENT_QUOTES, 'UTF-8') ?>
                             </td>
                             <td style="font-size:0.84rem; color:var(--text-muted);">
-                                <?= format_tanggal($m['updated_at'] ?: $m['created_at']) ?>
+                                <?= !empty($waktu) ? date('d M Y, H:i', strtotime((string)$waktu)) : '—' ?>
                             </td>
                             <td>
                                 <span class="badge <?= $isTerpakai ? 'badge-info' : 'badge-muted' ?>">
                                     <?= (int)$m['total_transaksi'] ?> Transaksi
                                 </span>
                             </td>
-                            <td><?= render_badge_status((string)$m['status'], 'aktif_nonaktif') ?></td>
+                            <td>
+                                <span class="badge <?= $isAktif ? 'badge-success' : 'badge-danger' ?>"><?= $isAktif ? 'Aktif' : 'Nonaktif' ?></span>
+                            </td>
                             <?php if ($canManage): ?>
                                 <td>
                                     <div class="table-actions">
                                         <button type="button" class="btn btn-secondary btn-sm"
                                                 data-open-modal="modal-margin"
-                                                data-item='<?= e($editData) ?>'>
+                                                data-item='<?= htmlspecialchars($editData, ENT_QUOTES, 'UTF-8') ?>'>
                                             Ubah
                                         </button>
                                         <?php if (!$isTerpakai): ?>
@@ -124,7 +115,6 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Modal Form Margin ================= -->
 <?php if ($canManage): ?>
 <div class="modal-backdrop" id="modal-margin" role="dialog" aria-modal="true" aria-labelledby="modal-margin-title">
     <div class="modal-dialog">
@@ -137,7 +127,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <span class="micro-label">Konfigurasi Harga</span>
                     <h3 class="modal-title" id="modal-margin-title">Tambah Margin</h3>
                 </div>
-                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">&times;</button>
+                <button type="button" class="btn-ghost" data-close-modal style="min-height:auto; padding:4px;" aria-label="Tutup">×</button>
             </div>
 
             <div class="modal-body">
@@ -166,4 +156,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 <?php endif; ?>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

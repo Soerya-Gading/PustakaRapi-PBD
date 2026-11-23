@@ -1,71 +1,61 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Modern Operational Dashboard
- */
-
 auth_require_page('dashboard');
 
-// Ambil metrik ringkasan nyata dari database
 $totalBuku      = (int)$pdo->query('SELECT COUNT(*) FROM barang')->fetchColumn();
 $totalVendor    = (int)$pdo->query('SELECT COUNT(*) FROM vendor')->fetchColumn();
 $totalSatuan    = (int)$pdo->query('SELECT COUNT(*) FROM satuan')->fetchColumn();
-$totalUser      = (int)$pdo->query('SELECT COUNT(*) FROM `user`')->fetchColumn();
-$totalRole      = (int)$pdo->query('SELECT COUNT(*) FROM role')->fetchColumn();
 $totalPenjualan = (int)$pdo->query('SELECT COUNT(*) FROM penjualan')->fetchColumn();
 $omzetPenjualan = (int)$pdo->query('SELECT COALESCE(SUM(total_nilai), 0) FROM penjualan')->fetchColumn();
 $totalPengadaan = (int)$pdo->query('SELECT COUNT(*) FROM pengadaan')->fetchColumn();
 $totalPenerimaan= (int)$pdo->query('SELECT COUNT(*) FROM penerimaan')->fetchColumn();
 
-// Ambil buku dengan stok menipis / habis dari kartu_stok
-$stokAdapter = BackendAdapter::getRingkasanStok($pdo);
-$bukuStokKritis = array_filter($stokAdapter['items'], function($item) {
-    return $item['tercatat'] && $item['sisa_stok'] <= 5;
-});
-$totalBelumTercatat = count(array_filter($stokAdapter['items'], fn($item) => !$item['tercatat']));
-
-// Transaksi penjualan terbaru (limit 5)
-$stmtRecentSales = $pdo->query('
-    SELECT p.idpenjualan, p.created_at, p.total_nilai, u.username
-    FROM penjualan p
-    LEFT JOIN `user` u ON p.iduser = u.iduser
-    ORDER BY p.idpenjualan DESC
+$bukuStokKritis = $pdo->query('
+    SELECT judul_buku, sisa_stok, nama_satuan, status_stok
+    FROM v_ringkasan_stok
+    WHERE tercatat = 1 AND sisa_stok <= 5
+    ORDER BY sisa_stok ASC, id_buku ASC
     LIMIT 5
-');
-$recentSales = $stmtRecentSales->fetchAll();
+')->fetchAll();
 
-// Aktivitas penerimaan terbaru (limit 5)
-$stmtRecentReceipts = $pdo->query('
-    SELECT pr.idpenerimaan, pr.created_at, pr.status, pr.idpengadaan, u.username, v.nama_vendor
-    FROM penerimaan pr
-    LEFT JOIN `user` u ON pr.iduser = u.iduser
-    LEFT JOIN pengadaan pg ON pr.idpengadaan = pg.idpengadaan
-    LEFT JOIN vendor v ON pg.vendor_idvendor = v.idvendor
-    ORDER BY pr.idpenerimaan DESC
+$recentSales = $pdo->query('
+    SELECT id_penjualan, created_at, total_nilai, kasir AS username
+    FROM v_riwayat_penjualan
+    ORDER BY id_penjualan DESC
     LIMIT 5
-');
-$recentReceipts = $stmtRecentReceipts->fetchAll();
+')->fetchAll();
+
+$recentReceipts = $pdo->query('
+    SELECT idpenerimaan, created_at, status, idpengadaan, username, nama_vendor
+    FROM v_penerimaan
+    ORDER BY idpenerimaan DESC
+    LIMIT 5
+')->fetchAll();
+
+$statusTrxMap = [
+    'S' => ['Selesai', 'badge-success'],
+    'P' => ['Proses', 'badge-warning'],
+    'B' => ['Batal', 'badge-danger'],
+];
 
 include dirname(__DIR__) . '/includes/layout-header.php';
 ?>
 
-<!-- ================= Header Sapaan ================= -->
 <div style="margin-bottom: 28px;">
     <span class="micro-label">Ringkasan Operasional</span>
-    <h1>Selamat Datang, <?= e(auth_username()) ?></h1>
+    <h1>Selamat Datang, <?= htmlspecialchars(auth_username(), ENT_QUOTES, 'UTF-8') ?></h1>
     <p style="color:var(--text-muted); font-size:0.95rem; margin-top:4px;">
         Sistem Persediaan dan Penjualan Toko Buku PustakaRapi.
     </p>
 </div>
 
-<!-- ================= Kartu Statistik Utama ================= -->
 <div class="stat-grid">
     <div class="stat-card">
         <div>
             <span class="stat-label">Katalog Buku</span>
-            <div class="stat-val"><?= format_angka($totalBuku) ?></div>
-            <div class="stat-desc"><?= format_angka($totalSatuan) ?> satuan ukuran</div>
+            <div class="stat-val"><?= number_format((float)$totalBuku, 0, ',', '.') ?></div>
+            <div class="stat-desc"><?= number_format((float)$totalSatuan, 0, ',', '.') ?> satuan ukuran</div>
         </div>
         <div class="stat-icon">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
@@ -78,7 +68,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card">
         <div>
             <span class="stat-label">Mitra Vendor</span>
-            <div class="stat-val"><?= format_angka($totalVendor) ?></div>
+            <div class="stat-val"><?= number_format((float)$totalVendor, 0, ',', '.') ?></div>
             <div class="stat-desc">Penerbit & distributor terdaftar</div>
         </div>
         <div class="stat-icon">
@@ -91,8 +81,8 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card accent-stat">
         <div>
             <span class="stat-label">Total Penjualan</span>
-            <div class="stat-val"><?= rupiah($omzetPenjualan) ?></div>
-            <div class="stat-desc"><?= format_angka($totalPenjualan) ?> transaksi kasir</div>
+            <div class="stat-val">Rp <?= number_format((float)$omzetPenjualan, 0, ',', '.') ?></div>
+            <div class="stat-desc"><?= number_format((float)$totalPenjualan, 0, ',', '.') ?> transaksi kasir</div>
         </div>
         <div class="stat-icon">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
@@ -104,7 +94,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     <div class="stat-card">
         <div>
             <span class="stat-label">Pengadaan & Terima</span>
-            <div class="stat-val"><?= format_angka($totalPenerimaan) ?> / <?= format_angka($totalPengadaan) ?></div>
+            <div class="stat-val"><?= number_format((float)$totalPenerimaan, 0, ',', '.') ?> / <?= number_format((float)$totalPengadaan, 0, ',', '.') ?></div>
             <div class="stat-desc">Penerimaan dari total pengadaan</div>
         </div>
         <div class="stat-icon">
@@ -115,15 +105,13 @@ include dirname(__DIR__) . '/includes/layout-header.php';
     </div>
 </div>
 
-<!-- ================= Grid Konten Aktivitas & Stok ================= -->
 <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 24px;">
 
-    <!-- Card 1: Stok Buku Kritis -->
     <div class="card">
         <div class="card-header">
             <div class="card-title-group">
                 <h3>Peringatan Stok Rendah</h3>
-                <p class="card-subtitle">Buku yang memerlukan pengadaan ulang segera.</p>
+                <p class="card-subtitle">Buku yang memerlukan pengadaan ulang segera (sumber: <code>v_ringkasan_stok</code>).</p>
             </div>
             <a href="?page=kartu-stok" class="btn btn-secondary btn-sm">Lihat Kartu Stok</a>
         </div>
@@ -149,11 +137,11 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                         </tr>
                     </thead>
                     <tbody>
-                        <?php foreach (array_slice($bukuStokKritis, 0, 5) as $bKritis): ?>
+                        <?php foreach ($bukuStokKritis as $bKritis): ?>
                             <tr>
-                                <td style="font-weight:600;"><?= e($bKritis['judul_buku']) ?></td>
-                                <td class="mono" style="font-weight:700; color:var(--danger);"><?= $bKritis['sisa_stok'] ?> <?= e($bKritis['nama_satuan']) ?></td>
-                                <td><span class="badge badge-danger"><?= e($bKritis['status_stok']) ?></span></td>
+                                <td style="font-weight:600;"><?= htmlspecialchars((string)$bKritis['judul_buku'], ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="mono" style="font-weight:700; color:var(--danger);"><?= (int)$bKritis['sisa_stok'] ?> <?= htmlspecialchars((string)($bKritis['nama_satuan'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
+                                <td><span class="badge badge-danger"><?= htmlspecialchars((string)$bKritis['status_stok'], ENT_QUOTES, 'UTF-8') ?></span></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
@@ -162,12 +150,11 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         <?php endif; ?>
     </div>
 
-    <!-- Card 2: Transaksi Penjualan Terbaru -->
     <div class="card">
         <div class="card-header">
             <div class="card-title-group">
                 <h3>Transaksi Penjualan Terkini</h3>
-                <p class="card-subtitle">Aktivitas struk kasir yang baru tercatat.</p>
+                <p class="card-subtitle">Aktivitas struk kasir terbaru (sumber: <code>v_riwayat_penjualan</code>).</p>
             </div>
             <a href="?page=penjualan" class="btn btn-secondary btn-sm">Buka Kasir</a>
         </div>
@@ -196,10 +183,10 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <tbody>
                         <?php foreach ($recentSales as $sale): ?>
                             <tr>
-                                <td class="mono" style="color:var(--text-subtle);">#<?= (int)$sale['idpenjualan'] ?></td>
-                                <td style="font-size:0.84rem;"><?= format_tanggal($sale['created_at']) ?></td>
-                                <td style="font-weight:600;"><?= e($sale['username']) ?></td>
-                                <td class="mono" style="text-align:right; font-weight:700; color:var(--accent-primary);"><?= rupiah($sale['total_nilai']) ?></td>
+                                <td class="mono" style="color:var(--text-subtle);">#<?= (int)$sale['id_penjualan'] ?></td>
+                                <td style="font-size:0.84rem;"><?= !empty($sale['created_at']) ? date('d M Y, H:i', strtotime((string)$sale['created_at'])) : '—' ?></td>
+                                <td style="font-weight:600;"><?= htmlspecialchars((string)($sale['username'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="mono" style="text-align:right; font-weight:700; color:var(--accent-primary);">Rp <?= number_format((float)$sale['total_nilai'], 0, ',', '.') ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
@@ -208,12 +195,11 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         <?php endif; ?>
     </div>
 
-    <!-- Card 3: Aktivitas Penerimaan Barang -->
     <div class="card" style="grid-column: 1 / -1;">
         <div class="card-header">
             <div class="card-title-group">
                 <h3>Histori Penerimaan Barang Terkini</h3>
-                <p class="card-subtitle">Penerimaan pasokan buku dari vendor yang memperbarui kartu stok.</p>
+                <p class="card-subtitle">Penerimaan pasokan buku dari vendor yang memperbarui kartu stok (sumber: <code>v_penerimaan</code>).</p>
             </div>
             <a href="?page=penerimaan" class="btn btn-secondary btn-sm">Lihat Semua Penerimaan</a>
         </div>
@@ -243,13 +229,17 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     </thead>
                     <tbody>
                         <?php foreach ($recentReceipts as $rec): ?>
+                            <?php
+                            $stKode = strtoupper(trim((string)$rec['status']));
+                            $stInfo = $statusTrxMap[$stKode] ?? [$stKode, 'badge-muted'];
+                            ?>
                             <tr>
                                 <td class="mono" style="font-weight:600; color:var(--text-subtle);">#<?= (int)$rec['idpenerimaan'] ?></td>
-                                <td style="font-size:0.84rem;"><?= format_tanggal($rec['created_at']) ?></td>
-                                <td style="font-weight:600;"><?= e($rec['nama_vendor'] ?? '—') ?></td>
+                                <td style="font-size:0.84rem;"><?= !empty($rec['created_at']) ? date('d M Y, H:i', strtotime((string)$rec['created_at'])) : '—' ?></td>
+                                <td style="font-weight:600;"><?= htmlspecialchars((string)($rec['nama_vendor'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
                                 <td class="mono">PO #<?= (int)$rec['idpengadaan'] ?></td>
-                                <td><?= e($rec['username']) ?></td>
-                                <td><?= render_badge_status((string)$rec['status'], 'transaksi') ?></td>
+                                <td><?= htmlspecialchars((string)($rec['username'] ?? '—'), ENT_QUOTES, 'UTF-8') ?></td>
+                                <td><span class="badge <?= $stInfo[1] ?>"><?= htmlspecialchars($stInfo[0], ENT_QUOTES, 'UTF-8') ?></span></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
@@ -261,4 +251,3 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 
 <?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
-

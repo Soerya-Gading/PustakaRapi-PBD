@@ -1,10 +1,6 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PustakaRapi — Modern Layout Header
- */
-
 $currentPage = $_GET['page'] ?? 'dashboard';
 
 $pageTitles = [
@@ -20,18 +16,22 @@ $pageTitles = [
     'penjualan'         => 'Kasir & Penjualan',
     'laporan-penjualan' => 'Laporan Penjualan',
     'kartu-stok'        => 'Kartu Stok & Mutasi',
-    'retur'             => 'Retur Penerimaan',
 ];
 
 $pageTitle = $pageTitles[$currentPage] ?? 'Sistem Operasional';
-$flash = ambil_flash();
+
+if (session_status() !== PHP_SESSION_ACTIVE && !headers_sent()) {
+    session_start();
+}
+$flash = $_SESSION['flash_notification'] ?? null;
+unset($_SESSION['flash_notification']);
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= e($pageTitle) ?> · TokoKita</title>
+    <title><?= htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8') ?> · PustakaRapi</title>
     <link rel="stylesheet" href="public/css/app.css">
     <meta name="theme-color" content="#2D123F">
 </head>
@@ -53,14 +53,14 @@ $flash = ambil_flash();
                 <div class="topbar-breadcrumbs">
                     <span>TokoKita</span>
                     <span class="sep">/</span>
-                    <span class="current"><?= e($pageTitle) ?></span>
+                    <span class="current"><?= htmlspecialchars($pageTitle, ENT_QUOTES, 'UTF-8') ?></span>
                 </div>
             </div>
 
             <div class="topbar-actions">
                 <span class="badge badge-accent" style="display:inline-flex; align-items:center; gap:6px;">
                     <span style="width:7px; height:7px; border-radius:50%; background:currentColor;"></span>
-                    <?= e(auth_role_name()) ?>
+                    <?= htmlspecialchars(auth_role_name(), ENT_QUOTES, 'UTF-8') ?>
                 </span>
             </div>
         </header>
@@ -87,7 +87,6 @@ $flash = ambil_flash();
                             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                         <?php endif; ?>
                     </div>
-                    <div style="flex:1;"><?= e($flash['message']) ?></div>
+                    <div style="flex:1;"><?= htmlspecialchars((string)$flash['message'], ENT_QUOTES, 'UTF-8') ?></div>
                 </div>
             <?php endif; ?>
-
