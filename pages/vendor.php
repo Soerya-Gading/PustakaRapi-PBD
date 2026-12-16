@@ -164,4 +164,4 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 <?php endif; ?>
 
-<?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>
+<?php include dirname(__DIR__) . '/includes/layout-footer.php'; ?>  

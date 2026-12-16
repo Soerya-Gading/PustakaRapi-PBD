@@ -61,6 +61,12 @@ foreach ($pdo->query('SELECT kode_jenis, COUNT(*) AS jml FROM v_daftar_buku GROU
 
 $daftarSatuan = $pdo->query('SELECT idsatuan, nama_satuan FROM satuan WHERE status = 1 ORDER BY nama_satuan ASC')->fetchAll();
 
+// Peta nama satuan -> id satuan, agar form ubah buku memilih satuan yang benar
+$idSatuanByNama = [];
+foreach ($daftarSatuan as $s) {
+    $idSatuanByNama[$s['nama_satuan']] = (int)$s['idsatuan'];
+}
+
 $canManage = auth_can_manage('buku');
 
 include dirname(__DIR__) . '/includes/layout-header.php';
@@ -98,7 +104,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
         <div>
             <span class="stat-label">Nilai Kumulatif Harga</span>
             <div class="stat-val">Rp <?= number_format((float)($metrik['total_nilai'] ?? 0), 0, ',', '.') ?></div>
-            <div class="stat-desc">Harga banderol katalog</div>
+            <div class="stat-desc">Total harga dasar (harga beli) katalog</div>
         </div>
         <div class="stat-icon">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
@@ -172,7 +178,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                     <th>Judul Buku</th>
                     <th style="width: 140px;">Kategori</th>
                     <th style="width: 110px;">Satuan</th>
-                    <th style="width: 150px;">Harga Jual</th>
+                    <th style="width: 150px;">Harga Dasar</th>
                     <th style="width: 110px;">Status</th>
                     <?php if ($canManage): ?>
                         <th style="width: 130px; text-align:right;">Aksi</th>
@@ -204,6 +210,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
                             'idbarang'     => (int)$b['id_buku'],
                             'nama'         => (string)$b['judul_buku'],
                             'jenis'        => (string)$b['kode_jenis'],
+                            'idsatuan'     => $idSatuanByNama[$b['nama_satuan']] ?? '',
                             'harga'        => (int)$b['harga_jual'],
                             'status'       => (int)$b['kode_status'],
                             'action_title' => 'Ubah Buku: ' . $b['judul_buku'],
@@ -288,7 +295,7 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 
                 <div class="form-row">
                     <div class="form-group">
-                        <label class="form-label" for="buku_harga">Harga Jual (Rp) <span class="req">*</span></label>
+                        <label class="form-label" for="buku_harga">Harga Dasar / Beli (Rp) <span class="req">*</span></label>
                         <input type="number" name="harga" id="buku_harga" class="form-control mono" min="0" step="500" required placeholder="85000">
                     </div>
 

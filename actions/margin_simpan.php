@@ -24,6 +24,22 @@ if ($persen < 0 || $persen > 100) {
     exit;
 }
 
+if ($idmargin > 0) {
+    $cek = $pdo->prepare('SELECT persen, total_transaksi FROM v_margin_penjualan WHERE idmargin_penjualan = ?');
+    $cek->execute([$idmargin]);
+    $lama = $cek->fetch();
+
+    // Persen margin yang sudah dipakai transaksi tidak boleh diubah agar laporan lama tetap benar
+    if ($lama && (int)$lama['total_transaksi'] > 0 && (float)$lama['persen'] !== $persen) {
+        $_SESSION['flash_notification'] = [
+            'type'    => 'gagal',
+            'message' => 'Persen margin ini sudah dipakai di ' . (int)$lama['total_transaksi'] . ' transaksi dan tidak boleh diubah. Buat margin baru jika ingin persen yang berbeda.',
+        ];
+        header('Location: ?page=margin');
+        exit;
+    }
+}
+
 try {
     if ($idmargin > 0) {
         $stmt = $pdo->prepare('

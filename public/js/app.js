@@ -29,9 +29,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     toast.innerHTML = `
       <span>${iconSvg}</span>
-      <span style="flex:1;">${message}</span>
+      <span style="flex:1;" class="toast-message"></span>
       <button type="button" class="btn-ghost" style="color:rgba(255,255,255,0.7); padding:2px; min-height:auto;" aria-label="Tutup">&times;</button>
     `;
+
+    toast.querySelector('.toast-message').textContent = message;
 
     toast.querySelector('button').addEventListener('click', () => {
       toast.remove();

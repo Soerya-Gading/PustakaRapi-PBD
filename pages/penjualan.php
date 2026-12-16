@@ -263,6 +263,12 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 </div>
 
 <script>
+function escapeHtml(teks) {
+    const div = document.createElement('div');
+    div.textContent = teks == null ? '' : String(teks);
+    return div.innerHTML;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const cart = new Map();
     const cartTbody = document.getElementById('pos-cart-tbody');
@@ -332,7 +338,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td style="font-weight:600;">${item.nama}</td>
+                <td style="font-weight:600;">${escapeHtml(item.nama)}</td>
                 <td class="mono" style="text-align:right;">Rp ${item.harga.toLocaleString('id-ID')}</td>
                 <td style="text-align:center;">
                     <input type="number" class="form-control mono cart-qty-input" 

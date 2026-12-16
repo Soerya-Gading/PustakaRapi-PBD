@@ -77,8 +77,8 @@ try {
     }
 
     $stmtCek = $pdo->prepare('SELECT COUNT(*) FROM detail_pengadaan WHERE idpengadaan = ?');
-    $stmtDetail = $pdo->prepare('CALL sp_tambah_detail_pengadaan(?, ?, ?, ?)');
-
+    $stmtDetail = $pdo->prepare('CALL sp_tambah_detail_pengadaan(?, ?, ?)');
+    
     foreach ($validItems as $item) {
         $stmtCek->execute([$idpengadaan]);
         $jumlahSebelum = (int)$stmtCek->fetchColumn();
@@ -88,8 +88,8 @@ try {
             $idpengadaan,
             $item['idbarang'],
             $item['jumlah'],
-            $item['harga_satuan'],
         ]);
+    
         $stmtDetail->closeCursor();
 
         $stmtCek->execute([$idpengadaan]);

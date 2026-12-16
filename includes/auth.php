@@ -133,23 +133,18 @@ function auth_login(PDO $pdo, string $username, string $password): array
         return ['ok' => false, 'pesan' => 'Username dan password wajib diisi.'];
     }
 
-    $stmt = $pdo->prepare('
-        SELECT u.iduser, u.username, u.password, u.idrole, r.nama_role 
-        FROM `user` u 
-        LEFT JOIN `role` r ON u.idrole = r.idrole 
-        WHERE u.username = ?
-        LIMIT 1
-    ');
+    $stmt = $pdo->prepare('SELECT iduser, password FROM `user` WHERE username = ? LIMIT 1');
     $stmt->execute([$username]);
+    $akun = $stmt->fetch();
+
+    if (!$akun || !password_verify($password, $akun['password'])) {
+        return ['ok' => false, 'pesan' => 'Username atau password salah.'];
+    }
+
+    // Data username dan nama role diambil dari view v_user
+    $stmt = $pdo->prepare('SELECT iduser, username, idrole, nama_role FROM v_user WHERE iduser = ?');
+    $stmt->execute([$akun['iduser']]);
     $user = $stmt->fetch();
-
-    if (!$user) {
-        return ['ok' => false, 'pesan' => 'Username tidak ditemukan.'];
-    }
-
-    if (!password_verify($password, $user['password'])) {
-        return ['ok' => false, 'pesan' => 'Password tidak cocok.'];
-    }
 
     $_SESSION['auth_user'] = [
         'iduser'    => (int)$user['iduser'],

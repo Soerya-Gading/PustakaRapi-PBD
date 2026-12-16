@@ -58,9 +58,21 @@ if ($action !== '') {
         exit;
     }
 
-    $actionFile = __DIR__ . '/actions/' . $action . '.php';
-    if (is_file($actionFile)) {
-        require $actionFile;
+    $allowedActions = [
+        'auth_login',
+        'buku_simpan', 'buku_hapus',
+        'satuan_simpan', 'satuan_hapus',
+        'vendor_simpan', 'vendor_hapus',
+        'role_simpan', 'role_hapus',
+        'user_simpan', 'user_hapus',
+        'margin_simpan', 'margin_hapus',
+        'pengadaan_simpan',
+        'penerimaan_simpan',
+        'penjualan_simpan',
+    ];
+
+    if (in_array($action, $allowedActions, true)) {
+        require __DIR__ . '/actions/' . $action . '.php';
         exit;
     } else {
         $_SESSION['flash_notification'] = [
@@ -75,6 +87,10 @@ if ($action !== '') {
 $page = trim((string)($_GET['page'] ?? ''));
 
 if ($page === 'logout') {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !csrf_verify()) {
+        header('Location: ?page=dashboard');
+        exit;
+    }
     auth_logout();
     if (session_status() !== PHP_SESSION_ACTIVE) {
         session_start();

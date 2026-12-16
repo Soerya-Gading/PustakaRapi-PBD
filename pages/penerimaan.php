@@ -231,6 +231,13 @@ include dirname(__DIR__) . '/includes/layout-header.php';
 <script>
 const poItemsMap = <?= json_encode($poItemsMap) ?>;
 
+function escapeHtml(teks) {
+    const div = document.createElement('div');
+    div.textContent = teks == null ? '' : String(teks);
+    return div.innerHTML;
+}
+
+
 document.addEventListener('DOMContentLoaded', () => {
     const selectPo = document.getElementById('select-po-terima');
     const container = document.getElementById('container-po-items');
@@ -258,10 +265,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td style="font-weight:600;">
-                        ${item.judul_buku}
-                        <input type="hidden" name="items[${index}][idbarang]" value="${item.idbarang}">
+                        ${escapeHtml(item.judul_buku)}
+                        <input type="hidden" name="items[${index}][idbarang]" value="${parseInt(item.idbarang, 10)}">
                     </td>
-                    <td class="mono" style="text-align:center;">${sisa} ${item.nama_satuan}</td>
+                    <td class="mono" style="text-align:center;">${sisa} ${escapeHtml(item.nama_satuan)}</td>
                     <td>
                         <input type="number" name="items[${index}][jumlah_terima]" 
                                class="form-control mono item-terima-qty" 
